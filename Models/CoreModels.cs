@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+
+namespace SSDGuard.Models;
+
+public enum MonitoringMode
+{
+    StandardIo,
+    AdminEtw
+}
+
+public enum AlertSeverity
+{
+    Info,
+    Warning,
+    Critical
+}
+
+public enum AnomalyType
+{
+    BurstSpeed,
+    BurstVolumePerMinute,
+    StealthHourly,
+    StealthDaily,
+    StealthSustainedTrickle
+}
+
+public class AppConfig
+{
+    // Burst write thresholds
+    public double BurstSpeedMBps { get; set; } = 15.0;
+    public int BurstDurationSeconds { get; set; } = 10;
+    public double BurstPerMinuteMB { get; set; } = 150.0;
+
+    // Stealth / sustained write thresholds ("溫水煮青蛙")
+    public double StealthHourlyMB { get; set; } = 500.0;
+    public double StealthDailyGB { get; set; } = 2.0;
+    public double SustainedTrickleMBPerMin { get; set; } = 3.0;
+    public int SustainedTrickleMinutes { get; set; } = 15;
+
+    // Alert & UI behavior
+    public int AlertCooldownMinutes { get; set; } = 15;
+    public bool EnableNotifications { get; set; } = true;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool StartMinimized { get; set; } = false;
+    public bool StartWithWindows { get; set; } = false;
+
+    // Appearance & Custom Background (akry.st atmospheric HUD style)
+    public string Language { get; set; } = "zh-TW";
+    public bool UseBackgroundImage { get; set; } = true;
+    public string CustomBackgroundPath { get; set; } = string.Empty; // Empty => bundled default-bg.jpg
+    public double BackgroundBlurRadius { get; set; } = 5.0;
+    public double BackgroundScrimOpacity { get; set; } = 0.78;
+
+    // Process names (case-insensitive, without .exe) excluded from anomaly alerts
+    public List<string> Whitelist { get; set; } = new()
+    {
+        "SSDGuard"
+    };
+}
+
+public class FileWriteStat
+{
+    public string FilePath { get; set; } = string.Empty;
+    public long TotalBytes { get; set; }
+    public long WriteCount { get; set; }
+    public DateTime LastWriteTime { get; set; }
+}
+
+public class DiagnosisResult
+{
+    public string Category { get; set; } = "一般異常寫入";
+    public string Title { get; set; } = string.Empty;
+    public string RootCauseSummary { get; set; } = string.Empty;
+    public List<string> Countermeasures { get; set; } = new();
+    public List<string> PathSignals { get; set; } = new();
+    public bool IsCriticalSystemProcess { get; set; }
+}
+
+public class AnomalyAlert
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public DateTime Timestamp { get; set; } = DateTime.Now;
+    public string ProcessName { get; set; } = string.Empty;
+    public int Pid { get; set; }
+    public string ExecutablePath { get; set; } = string.Empty;
+    public AnomalyType AnomalyType { get; set; }
+    public AlertSeverity Severity { get; set; } = AlertSeverity.Warning;
+    public string TriggerReason { get; set; } = string.Empty;
+    public double CurrentSpeedMBps { get; set; }
+    public double Last1MinMB { get; set; }
+    public double Last1HourMB { get; set; }
+    public double TodayTotalMB { get; set; }
+    public List<FileWriteStat> TopFiles { get; set; } = new();
+    public DiagnosisResult Diagnosis { get; set; } = new();
+    public bool Acknowledged { get; set; }
+}
+
+public class DailyProcessSummary
+{
+    public string ProcessName { get; set; } = string.Empty;
+    public string ExecutablePath { get; set; } = string.Empty;
+    public long TotalBytes { get; set; }
+    public int AnomalyCount { get; set; }
+    public DateTime LastSeen { get; set; }
+    public List<string> TopPaths { get; set; } = new();
+}
+
+public class HistoryStore
+{
+    public string DateKey { get; set; } = DateTime.Now.ToString("yyyy-MM-dd");
+    public Dictionary<string, DailyProcessSummary> TodayProcesses { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, long> DailyTotalBytesByDate { get; set; } = new();
+    public List<AnomalyAlert> RecentAlerts { get; set; } = new();
+}

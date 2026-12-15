@@ -1,0 +1,640 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SSDGuard.Models;
+using SSDGuard.Native;
+
+namespace SSDGuard.Services;
+
+public class MonitorTickSnapshot
+{
+    public MonitoringMode Mode { get; init; }
+    public bool IsPaused { get; init; }
+    public string? ModeNote { get; init; }
+    public double TotalWriteBytesPerSec { get; init; }
+    public long TodayTotalBytes { get; init; }
+    public long Last1HourTotalBytes { get; init; }
+    public int TodayAnomalyCount { get; init; }
+    public int ActiveProcessCount { get; init; }
+    public List<double> SpeedHistoryMBps { get; init; } = new();
+    public List<ProcessSnapshotView> Processes { get; init; } = new();
+}
+
+/// <summary>
+/// Central background monitoring coordinator.
+/// Automatically starts Admin ETW DiskIO mode when elevated (with seamless fallback),
+/// or Standard GetProcessIoCounters mode when non-elevated.
+/// </summary>
+public sealed class MonitorCoordinator : IDisposable
+{
+    private const int SampleIntervalSeconds = 2;
+    private const int SparklinePoints = 60; // last 2 minutes
+
+    private readonly StorageService _storage;
+    private readonly StandardIoMonitor _standardMonitor = new();
+    private readonly EtwDiskMonitor _etwMonitor = new();
+    private readonly AnomalyDetector _detector = new();
+
+    private readonly object _stateLock = new();
+    private readonly Dictionary<string, ProcessWriteTracker> _trackers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<double> _speedHistoryMBps = new();
+
+    private CancellationTokenSource? _cts;
+    private Task? _loopTask;
+    private DateTime _lastPersistTime = DateTime.Now;
+    private bool _historyDirty;
+    private bool _disposed;
+
+    public AppConfig Config { get; private set; }
+    public HistoryStore History { get; private set; }
+    public MonitoringMode ActiveMode { get; private set; } = MonitoringMode.StandardIo;
+    public string? ModeStatusNote { get; private set; }
+    public bool IsPaused { get; set; }
+
+    public event Action<MonitorTickSnapshot>? SnapshotUpdated;
+    public event Action<AnomalyAlert>? AnomalyDetected;
+
+    public MonitorCoordinator(StorageService storage)
+    {
+        _storage = storage;
+        Config = _storage.LoadConfig();
+        History = _storage.LoadHistory();
+
+        // Hydrate today's totals into trackers so restarts preserve daily totals
+        foreach (var kv in History.TodayProcesses)
+        {
+            var t = new ProcessWriteTracker(kv.Value.ProcessName, -1)
+            {
+                ExecutablePath = kv.Value.ExecutablePath,
+                TodayTotalBytes = kv.Value.TotalBytes,
+                AnomalyCountToday = kv.Value.AnomalyCount,
+                IsRunning = false,
+                LastSeen = kv.Value.LastSeen
+            };
+            _trackers[t.ProcessKey] = t;
+        }
+
+        for (int i = 0; i < SparklinePoints; i++)
+            _speedHistoryMBps.Enqueue(0);
+    }
+
+    public void Start()
+    {
+        if (_cts != null) return;
+
+        bool isAdmin = Win32ProcessApi.IsRunningAsAdministrator();
+        if (isAdmin)
+        {
+            if (_etwMonitor.TryStart())
+            {
+                ActiveMode = MonitoringMode.AdminEtw;
+                ModeStatusNote = LocalizationService.T("ModeNoteEtw");
+            }
+            else
+            {
+                ActiveMode = MonitoringMode.StandardIo;
+                ModeStatusNote = LocalizationService.T("ModeNoteFallback", _etwMonitor.LastError ?? "");
+            }
+        }
+        else
+        {
+            ActiveMode = MonitoringMode.StandardIo;
+            ModeStatusNote = LocalizationService.T("ModeNoteStd");
+        }
+
+        _cts = new CancellationTokenSource();
+        _loopTask = Task.Run(() => MonitorLoopAsync(_cts.Token));
+    }
+
+    private async Task MonitorLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(SampleIntervalSeconds));
+        try
+        {
+            // Initial quick tick
+            SampleOnce();
+
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                if (!IsPaused)
+                {
+                    SampleOnce();
+                }
+                else
+                {
+                    PublishSnapshotOnly();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Clean exit
+        }
+    }
+
+    private void SampleOnce()
+    {
+        var now = DateTime.Now;
+        var alertsToRaise = new List<AnomalyAlert>();
+        MonitorTickSnapshot snapshot;
+
+        // Check date rollover at midnight
+        string todayKey = now.ToString("yyyy-MM-dd");
+        lock (_stateLock)
+        {
+            if (!string.Equals(History.DateKey, todayKey, StringComparison.Ordinal))
+            {
+                RollOverDay(todayKey);
+            }
+        }
+
+        if (ActiveMode == MonitoringMode.AdminEtw && _etwMonitor.IsRunning)
+        {
+            var etwBatch = _etwMonitor.DrainBatch();
+            var runningProcMap = CaptureRunningProcessMap();
+
+            lock (_stateLock)
+            {
+                // Mark running status & refresh PIDs
+                foreach (var tracker in _trackers.Values)
+                {
+                    tracker.ActivePids.Clear();
+                    tracker.IsRunning = false;
+                }
+
+                foreach (var kv in runningProcMap)
+                {
+                    var tracker = GetOrCreateTracker(kv.Key, kv.Value.Pid, kv.Value.Path);
+                    tracker.IsRunning = true;
+                    tracker.LatestPid = kv.Value.Pid;
+                    tracker.ActivePids.UnionWith(kv.Value.AllPids);
+                    if (!string.IsNullOrEmpty(kv.Value.Path))
+                        tracker.ExecutablePath = kv.Value.Path;
+                }
+
+                // Apply ETW disk write deltas (grouped by process name)
+                var deltaByKey = new Dictionary<string, (long Bytes, long Ops, int Pid, string Name, string Path, Dictionary<string, (long Bytes, long Ops)> Files)>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in etwBatch.Values)
+                {
+                    string key = item.ProcessName.ToLowerInvariant();
+                    if (!deltaByKey.TryGetValue(key, out var agg))
+                    {
+                        agg = (0, 0, item.Pid, item.ProcessName, item.ExecutablePath, new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase));
+                    }
+                    agg.Bytes += item.DeltaBytes;
+                    agg.Ops += item.DeltaOps;
+                    if (string.IsNullOrEmpty(agg.Path) && !string.IsNullOrEmpty(item.ExecutablePath))
+                        agg.Path = item.ExecutablePath;
+                    foreach (var f in item.FileDeltas)
+                    {
+                        if (agg.Files.TryGetValue(f.Key, out var ef))
+                            agg.Files[f.Key] = (ef.Bytes + f.Value.Bytes, ef.Ops + f.Value.Ops);
+                        else
+                            agg.Files[f.Key] = f.Value;
+                    }
+                    deltaByKey[key] = agg;
+                }
+
+                foreach (var kv in deltaByKey)
+                {
+                    var agg = kv.Value;
+                    var tracker = GetOrCreateTracker(agg.Name, agg.Pid, agg.Path);
+                    tracker.LastSeen = now;
+                    if (agg.Pid >= 0) tracker.LatestPid = agg.Pid;
+                    if (agg.Pid == 4) tracker.IsRunning = true;
+
+                    foreach (var f in agg.Files)
+                    {
+                        tracker.WrittenFiles.AddOrUpdate(
+                            f.Key,
+                            _ => new FileWriteStat
+                            {
+                                FilePath = f.Key,
+                                TotalBytes = f.Value.Bytes,
+                                WriteCount = f.Value.Ops,
+                                LastWriteTime = now
+                            },
+                            (_, existing) =>
+                            {
+                                existing.TotalBytes += f.Value.Bytes;
+                                existing.WriteCount += f.Value.Ops;
+                                existing.LastWriteTime = now;
+                                return existing;
+                            });
+
+                        // Cap dictionary size per process to keep RAM flat
+                        if (tracker.WrittenFiles.Count > 250)
+                        {
+                            TrimWrittenFiles(tracker);
+                        }
+                    }
+
+                    ApplySampleToTracker(tracker, agg.Bytes, agg.Ops, now);
+                }
+
+                // Advance trackers that had 0 writes this interval
+                foreach (var tracker in _trackers.Values)
+                {
+                    if (!deltaByKey.ContainsKey(tracker.ProcessKey))
+                    {
+                        ApplySampleToTracker(tracker, 0, 0, now);
+                    }
+
+                    if (tracker.WriteBytesPerSec > 0 || tracker.Last1MinBytes > 0 || tracker.Last1HourBytes > 0 || tracker.TodayTotalBytes > 0)
+                    {
+                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds);
+                        if (alert != null) alertsToRaise.Add(alert);
+                    }
+                }
+
+                snapshot = BuildSnapshotLocked(alertsToRaise);
+            }
+        }
+        else
+        {
+            // Standard Non-Admin mode
+            var deltas = _standardMonitor.PollDeltas();
+            var aggByKey = new Dictionary<string, (long Bytes, long Ops, int LatestPid, List<int> Pids, string Name, string Path)>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var d in deltas)
+            {
+                string key = d.ProcessName.ToLowerInvariant();
+                if (!aggByKey.TryGetValue(key, out var agg))
+                {
+                    agg = (0, 0, d.Pid, new List<int>(), d.ProcessName, d.ExecutablePath);
+                }
+                agg.Bytes += d.DeltaBytes;
+                agg.Ops += d.DeltaOps;
+                agg.Pids.Add(d.Pid);
+                if (d.DeltaBytes > 0 || agg.LatestPid <= 0)
+                    agg.LatestPid = d.Pid;
+                if (string.IsNullOrEmpty(agg.Path) && !string.IsNullOrEmpty(d.ExecutablePath))
+                    agg.Path = d.ExecutablePath;
+                aggByKey[key] = agg;
+            }
+
+            lock (_stateLock)
+            {
+                foreach (var tracker in _trackers.Values)
+                {
+                    tracker.ActivePids.Clear();
+                    tracker.IsRunning = false;
+                }
+
+                foreach (var kv in aggByKey)
+                {
+                    var agg = kv.Value;
+                    var tracker = GetOrCreateTracker(agg.Name, agg.LatestPid, agg.Path);
+                    tracker.IsRunning = true;
+                    tracker.LatestPid = agg.LatestPid;
+                    tracker.ActivePids.UnionWith(agg.Pids);
+                    if (!string.IsNullOrEmpty(agg.Path))
+                        tracker.ExecutablePath = agg.Path;
+                    if (agg.Bytes > 0) tracker.LastSeen = now;
+
+                    ApplySampleToTracker(tracker, agg.Bytes, agg.Ops, now);
+                }
+
+                foreach (var tracker in _trackers.Values)
+                {
+                    if (!aggByKey.ContainsKey(tracker.ProcessKey))
+                    {
+                        ApplySampleToTracker(tracker, 0, 0, now);
+                    }
+
+                    if (tracker.WriteBytesPerSec > 0 || tracker.Last1MinBytes > 0 || tracker.Last1HourBytes > 0 || tracker.TodayTotalBytes > 0)
+                    {
+                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds);
+                        if (alert != null) alertsToRaise.Add(alert);
+                    }
+                }
+
+                snapshot = BuildSnapshotLocked(alertsToRaise);
+            }
+        }
+
+        // Persist sparingly (max once every 15 minutes unless an alert happened)
+        if (alertsToRaise.Count > 0 || (_historyDirty && (now - _lastPersistTime).TotalMinutes >= 15))
+        {
+            PersistHistoryNow();
+        }
+
+        SnapshotUpdated?.Invoke(snapshot);
+
+        foreach (var alert in alertsToRaise)
+        {
+            AnomalyDetected?.Invoke(alert);
+        }
+    }
+
+    private void PublishSnapshotOnly()
+    {
+        MonitorTickSnapshot snapshot;
+        lock (_stateLock)
+        {
+            snapshot = BuildSnapshotLocked(new List<AnomalyAlert>());
+        }
+        SnapshotUpdated?.Invoke(snapshot);
+    }
+
+    private ProcessWriteTracker GetOrCreateTracker(string processName, int pid, string exePath)
+    {
+        string key = processName.ToLowerInvariant();
+        if (!_trackers.TryGetValue(key, out var tracker))
+        {
+            tracker = new ProcessWriteTracker(processName, pid)
+            {
+                ExecutablePath = exePath
+            };
+            _trackers[key] = tracker;
+        }
+        else if (string.IsNullOrEmpty(tracker.ExecutablePath) && !string.IsNullOrEmpty(exePath))
+        {
+            tracker.ExecutablePath = exePath;
+        }
+        return tracker;
+    }
+
+    private void ApplySampleToTracker(ProcessWriteTracker tracker, long deltaBytes, long deltaOps, DateTime now)
+    {
+        tracker.WriteBytesPerSec = deltaBytes / (double)SampleIntervalSeconds;
+        tracker.WriteOpsPerSec = deltaOps / (double)SampleIntervalSeconds;
+
+        if (deltaBytes > 0 || deltaOps > 0)
+        {
+            tracker.TodayTotalBytes += deltaBytes;
+            tracker.SessionTotalBytes += deltaBytes;
+            tracker.Samples.Enqueue(new TimedWriteSample(now, deltaBytes, deltaOps));
+            _historyDirty = true;
+
+            // Keep HistoryStore TodayProcesses in sync
+            if (!History.TodayProcesses.TryGetValue(tracker.ProcessKey, out var summary))
+            {
+                summary = new DailyProcessSummary
+                {
+                    ProcessName = tracker.ProcessName,
+                    ExecutablePath = tracker.ExecutablePath
+                };
+                History.TodayProcesses[tracker.ProcessKey] = summary;
+            }
+            summary.TotalBytes = tracker.TodayTotalBytes;
+            summary.LastSeen = now;
+            if (!string.IsNullOrEmpty(tracker.ExecutablePath))
+                summary.ExecutablePath = tracker.ExecutablePath;
+            if (tracker.WrittenFiles.Count > 0)
+            {
+                summary.TopPaths = tracker.GetTopFiles(3).Select(f => f.FilePath).ToList();
+            }
+        }
+
+        // Expire samples older than 1 hour & compute rolling 1-min and 1-hour windows
+        DateTime cutoff1Hour = now.AddHours(-1);
+        DateTime cutoff1Min = now.AddMinutes(-1);
+
+        while (tracker.Samples.Count > 0 && tracker.Samples.Peek().Timestamp < cutoff1Hour)
+        {
+            tracker.Samples.Dequeue();
+        }
+
+        long sum1Min = 0;
+        long sum1Hour = 0;
+        foreach (var s in tracker.Samples)
+        {
+            sum1Hour += s.DeltaBytes;
+            if (s.Timestamp >= cutoff1Min)
+                sum1Min += s.DeltaBytes;
+        }
+
+        tracker.Last1MinBytes = sum1Min;
+        tracker.Last1HourBytes = sum1Hour;
+    }
+
+    private MonitorTickSnapshot BuildSnapshotLocked(List<AnomalyAlert> newAlerts)
+    {
+        foreach (var alert in newAlerts)
+        {
+            History.RecentAlerts.Insert(0, alert);
+            if (History.TodayProcesses.TryGetValue(alert.ProcessName.ToLowerInvariant(), out var sum))
+            {
+                sum.AnomalyCount++;
+            }
+        }
+
+        double totalSpeed = 0;
+        long todayTotal = 0;
+        long last1HourTotal = 0;
+        int activeCount = 0;
+        var views = new List<ProcessSnapshotView>();
+
+        foreach (var t in _trackers.Values)
+        {
+            if (string.Equals(t.ProcessName, "SSDGuard", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            totalSpeed += t.WriteBytesPerSec;
+            todayTotal += t.TodayTotalBytes;
+            last1HourTotal += t.Last1HourBytes;
+            if (t.IsRunning) activeCount++;
+
+            // Only show processes that have written something OR are currently active with write activity
+            if (t.TodayTotalBytes > 0 || t.WriteBytesPerSec > 0 || t.Last1HourBytes > 0 || t.IsSuspended)
+            {
+                var topFiles = t.GetTopFiles(8);
+                views.Add(new ProcessSnapshotView
+                {
+                    ProcessKey = t.ProcessKey,
+                    ProcessName = t.ProcessName,
+                    Pid = t.LatestPid,
+                    ExecutablePath = t.ExecutablePath,
+                    IsRunning = t.IsRunning,
+                    IsSuspended = t.IsSuspended,
+                    IsWhitelisted = _detector.IsWhitelisted(t.ProcessName, Config),
+                    IsSnoozed = _detector.IsSnoozed(t.ProcessName),
+                    WriteBytesPerSec = t.WriteBytesPerSec,
+                    WriteOpsPerSec = t.WriteOpsPerSec,
+                    Last1MinBytes = t.Last1MinBytes,
+                    Last1HourBytes = t.Last1HourBytes,
+                    TodayTotalBytes = t.TodayTotalBytes,
+                    AnomalyCountToday = t.AnomalyCountToday,
+                    Status = t.CurrentStatus,
+                    StatusText = t.CurrentStatusText,
+                    TopFilePath = topFiles.Count > 0 ? topFiles[0].FilePath : string.Empty,
+                    TopFiles = topFiles
+                });
+            }
+        }
+
+        _speedHistoryMBps.Enqueue(totalSpeed / (1024.0 * 1024.0));
+        while (_speedHistoryMBps.Count > SparklinePoints)
+            _speedHistoryMBps.Dequeue();
+
+        int todayAlerts = History.RecentAlerts.Count(a => a.Timestamp.Date == DateTime.Today);
+
+        return new MonitorTickSnapshot
+        {
+            Mode = ActiveMode,
+            IsPaused = IsPaused,
+            ModeNote = ModeStatusNote,
+            TotalWriteBytesPerSec = totalSpeed,
+            TodayTotalBytes = todayTotal,
+            Last1HourTotalBytes = last1HourTotal,
+            TodayAnomalyCount = todayAlerts,
+            ActiveProcessCount = activeCount,
+            SpeedHistoryMBps = _speedHistoryMBps.ToList(),
+            Processes = views
+        };
+    }
+
+    private void RollOverDay(string newDateKey)
+    {
+        long prevTotal = History.TodayProcesses.Values.Sum(p => p.TotalBytes);
+        if (prevTotal > 0 && !string.IsNullOrEmpty(History.DateKey))
+            History.DailyTotalBytesByDate[History.DateKey] = prevTotal;
+
+        History.DateKey = newDateKey;
+        History.TodayProcesses.Clear();
+
+        foreach (var t in _trackers.Values)
+        {
+            t.TodayTotalBytes = 0;
+            t.AnomalyCountToday = 0;
+            t.BytesAtLastAlert = 0;
+        }
+        _historyDirty = true;
+    }
+
+    private static Dictionary<string, (int Pid, string Path, List<int> AllPids)> CaptureRunningProcessMap()
+    {
+        var map = new Dictionary<string, (int Pid, string Path, List<int> AllPids)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var proc in Process.GetProcesses())
+            {
+                try
+                {
+                    string name = proc.ProcessName;
+                    int pid = proc.Id;
+                    if (!map.TryGetValue(name, out var entry))
+                    {
+                        string path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
+                        entry = (pid, path, new List<int> { pid });
+                        map[name] = entry;
+                    }
+                    else
+                    {
+                        entry.AllPids.Add(pid);
+                    }
+                }
+                catch { }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+        catch { }
+
+        return map;
+    }
+
+    private static void TrimWrittenFiles(ProcessWriteTracker tracker)
+    {
+        var toRemove = tracker.WrittenFiles.Values
+            .OrderBy(f => f.TotalBytes)
+            .Take(80)
+            .Select(f => f.FilePath)
+            .ToList();
+        foreach (var key in toRemove)
+            tracker.WrittenFiles.TryRemove(key, out _);
+    }
+
+    public void UpdateConfig(AppConfig newConfig)
+    {
+        lock (_stateLock)
+        {
+            Config = newConfig;
+        }
+        _storage.SaveConfig(newConfig);
+    }
+
+    public void AddToWhitelist(string processName)
+    {
+        lock (_stateLock)
+        {
+            if (!Config.Whitelist.Any(w => w.Equals(processName, StringComparison.OrdinalIgnoreCase)))
+            {
+                Config.Whitelist.Add(processName);
+                _storage.SaveConfig(Config);
+            }
+        }
+    }
+
+    public void RemoveFromWhitelist(string processName)
+    {
+        if (string.Equals(processName, "SSDGuard", StringComparison.OrdinalIgnoreCase)) return;
+        lock (_stateLock)
+        {
+            Config.Whitelist.RemoveAll(w => w.Equals(processName, StringComparison.OrdinalIgnoreCase));
+            _storage.SaveConfig(Config);
+        }
+    }
+
+    public void SnoozeProcess(string processName, TimeSpan duration)
+    {
+        _detector.SnoozeProcess(processName, duration);
+    }
+
+    public void MarkSuspended(string processKey, bool suspended)
+    {
+        lock (_stateLock)
+        {
+            if (_trackers.TryGetValue(processKey, out var tracker))
+            {
+                tracker.IsSuspended = suspended;
+            }
+        }
+    }
+
+    public List<AnomalyAlert> GetRecentAlerts()
+    {
+        lock (_stateLock)
+        {
+            return History.RecentAlerts.ToList();
+        }
+    }
+
+    public void ClearAlerts()
+    {
+        lock (_stateLock)
+        {
+            History.RecentAlerts.Clear();
+            _historyDirty = true;
+        }
+        PersistHistoryNow();
+    }
+
+    public void PersistHistoryNow()
+    {
+        lock (_stateLock)
+        {
+            _storage.SaveHistory(History);
+            _lastPersistTime = DateTime.Now;
+            _historyDirty = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        try { _cts?.Cancel(); } catch { }
+        try { _loopTask?.Wait(1500); } catch { }
+        _etwMonitor.Dispose();
+        PersistHistoryNow();
+        _cts?.Dispose();
+    }
+}

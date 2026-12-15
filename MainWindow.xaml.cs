@@ -1,0 +1,1182 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using SSDGuard.Models;
+using SSDGuard.Native;
+using SSDGuard.Services;
+using SSDGuard.Utils;
+
+namespace SSDGuard;
+
+public class AlertListItemView
+{
+    public AnomalyAlert Alert { get; init; } = new();
+    public string HeaderLine => $"{(Alert.Severity == AlertSeverity.Critical ? "●" : "▲")} {Alert.ProcessName} — {FormatHelper.FormatAnomalyType(Alert.AnomalyType)}";
+    public string TimeText => Alert.Timestamp.ToString("MM/dd HH:mm:ss");
+    public string TriggerReason => Alert.TriggerReason;
+    public string CategoryText => $"{Alert.Diagnosis.Category} · {Alert.CurrentSpeedMBps:0.0} MB/s";
+    public System.Windows.Media.Brush AccentBrush => Alert.Severity == AlertSeverity.Critical
+        ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
+        : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50));
+}
+
+public class LeaderboardRowView
+{
+    public int Rank { get; init; }
+    public string ProcessName { get; init; } = string.Empty;
+    public long VolumeBytes { get; init; }
+    public string VolumeDisplay => FormatHelper.FormatBytes(VolumeBytes);
+    public double SharePercent { get; init; }
+    public string SharePercentDisplay => $"{SharePercent:0.0}%";
+    public double BarWidth => Math.Max(4, Math.Min(195, SharePercent * 1.95));
+    public System.Windows.Media.Brush BarBrush => SharePercent >= 40
+        ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
+        : SharePercent >= 15
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50))
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193));
+    public int AnomalyCount { get; init; }
+    public string PathHint { get; init; } = string.Empty;
+}
+
+public partial class MainWindow : Window
+{
+    private readonly MonitorCoordinator _coordinator;
+    private readonly StorageService _storage;
+    private readonly TrayIconService _tray;
+    private readonly Action _exitAppAction;
+
+    private MonitorTickSnapshot? _latestSnapshot;
+    private string? _selectedProcessKey;
+    private AnomalyAlert? _selectedAlert;
+    private int _currentSectionIndex;
+    private bool _allowClose;
+    private bool _isLoadingSettings;
+
+    public MainWindow(
+        MonitorCoordinator coordinator,
+        StorageService storage,
+        TrayIconService tray,
+        Action exitAppAction)
+    {
+        InitializeComponent();
+
+        _coordinator = coordinator;
+        _storage = storage;
+        _tray = tray;
+        _exitAppAction = exitAppAction;
+
+        InitLanguageSelectors();
+        LoadSettingsIntoUi();
+        ApplyLocalization();
+        ApplyBackgroundAppearance();
+        RefreshAlertsList();
+        SwitchSection(0);
+
+        _coordinator.SnapshotUpdated += OnSnapshotUpdated;
+        _coordinator.AnomalyDetected += OnAnomalyDetected;
+    }
+
+    private void InitLanguageSelectors()
+    {
+        _isLoadingSettings = true;
+        try
+        {
+            QuickLangComboBox.ItemsSource = LocalizationService.SupportedLanguages;
+            QuickLangComboBox.DisplayMemberPath = "NativeName";
+            QuickLangComboBox.SelectedValuePath = "Code";
+
+            SettingsLangComboBox.ItemsSource = LocalizationService.SupportedLanguages;
+            SettingsLangComboBox.DisplayMemberPath = "NativeName";
+            SettingsLangComboBox.SelectedValuePath = "Code";
+
+            string current = LocalizationService.CurrentLanguage;
+            QuickLangComboBox.SelectedValue = current;
+            SettingsLangComboBox.SelectedValue = current;
+        }
+        finally
+        {
+            _isLoadingSettings = false;
+        }
+    }
+
+    private void ApplyLocalization()
+    {
+        Title = LocalizationService.T("AppTitle");
+
+        // Left Nav Rail
+        NavMonitorText.Text = LocalizationService.T("NavMonitor");
+        NavAlertsText.Text = LocalizationService.T("NavAlerts");
+        NavLeaderboardText.Text = LocalizationService.T("NavLeaderboard");
+        NavSettingsText.Text = LocalizationService.T("NavSettings");
+        ElevateButton.Content = LocalizationService.T("BtnElevate");
+        PauseButton.Content = _coordinator.IsPaused ? LocalizationService.T("BtnResume") : LocalizationService.T("BtnPause");
+        TestNotifyButton.Content = LocalizationService.T("BtnTestNotify");
+        ExitButton.Content = LocalizationService.T("BtnExit");
+
+        // KPI Labels
+        KpiSpeedLabel.Text = LocalizationService.T("KpiSpeed");
+        KpiHourLabel.Text = LocalizationService.T("KpiHour");
+        KpiTodayAlertsLabel.Text = LocalizationService.T("KpiTodayAlerts");
+
+        // Section title
+        UpdateSectionTitle(_currentSectionIndex);
+
+        // Monitor View
+        SearchPlaceholder.Text = LocalizationService.T("SearchPlaceholder");
+        LabelSortText.Text = LocalizationService.T("LabelSort");
+        SortItem0.Content = LocalizationService.T("SortSpeed");
+        SortItem1.Content = LocalizationService.T("Sort1Min");
+        SortItem2.Content = LocalizationService.T("Sort1Hour");
+        SortItem3.Content = LocalizationService.T("SortToday");
+        HideZeroSpeedCheck.Content = LocalizationService.T("CheckActiveOnly");
+
+        ColProcName.Header = LocalizationService.T("ColProcess");
+        ColProcPid.Header = LocalizationService.T("ColPid");
+        ColProcSpeed.Header = LocalizationService.T("ColSpeed");
+        ColProc1Min.Header = LocalizationService.T("Col1Min");
+        ColProc1Hour.Header = LocalizationService.T("Col1Hour");
+        ColProcToday.Header = LocalizationService.T("ColToday");
+        ColProcStatus.Header = LocalizationService.T("ColStatus");
+        ColProcFile.Header = LocalizationService.T("ColTargetFile");
+
+        // Inspector
+        InspPanelTitleText.Text = LocalizationService.T("InspTitle");
+        InspectorEmptyHint.Text = LocalizationService.T("InspEmpty");
+        InspOpenExeBtn.Content = LocalizationService.T("BtnOpenExe");
+        InspOpenTargetBtn.Content = LocalizationService.T("BtnOpenTarget");
+        InspKillBtn.Content = LocalizationService.T("BtnKill");
+        InspSnoozeBtn.Content = LocalizationService.T("BtnSnooze");
+        InspWhitelistBtn.Content = LocalizationService.T("BtnWhitelist");
+        InspCopyBtn.Content = LocalizationService.T("BtnCopyReport");
+        InspCounterHeader.Text = LocalizationService.T("HeaderCountermeasures");
+        InspFilesHeader.Text = LocalizationService.T("HeaderTargetFiles");
+
+        // Alerts View
+        AlertsHeaderText.Text = LocalizationService.T("AlertsHeader");
+        ClearAlertsBtn.Content = LocalizationService.T("BtnClearAlerts");
+        AlertDetailHeaderText.Text = LocalizationService.T("AlertDetailHeader");
+        AlertDetailEmptyHint.Text = LocalizationService.T("AlertDetailEmpty");
+        AlertOpenExeBtn.Content = LocalizationService.T("BtnOpenExe");
+        AlertOpenTargetBtn.Content = LocalizationService.T("BtnOpenTarget");
+        AlertWhitelistBtn.Content = LocalizationService.T("BtnWhitelist");
+        AlertCopyBtn.Content = LocalizationService.T("BtnCopyFullReport");
+        AlertStepsHeaderText.Text = LocalizationService.T("AlertStepsHeader");
+        AlertFilesHeaderText.Text = LocalizationService.T("AlertFilesHeader");
+
+        // Leaderboard View
+        RankTodayRadio.Content = LocalizationService.T("RankToday");
+        RankHourRadio.Content = LocalizationService.T("RankHour");
+        ColRankProc.Header = LocalizationService.T("ColProcess");
+        ColRankVol.Header = LocalizationService.T("ColVolume");
+        ColRankShare.Header = LocalizationService.T("ColShare");
+        ColRankBar.Header = LocalizationService.T("ColShareBar");
+        ColRankAlerts.Header = LocalizationService.T("ColAlertsToday");
+        ColRankPath.Header = LocalizationService.T("ColPathHint");
+
+        // Settings View
+        SecAppearanceText.Text = LocalizationService.T("SecAppearance");
+        LabelLanguageText.Text = LocalizationService.T("LabelLanguage");
+        CfgUseBgCheck.Content = LocalizationService.T("CheckUseBg");
+        BtnChooseBg.Content = LocalizationService.T("BtnChooseBg");
+        BtnResetBg.Content = LocalizationService.T("BtnResetBg");
+        LabelBlurText.Text = LocalizationService.T("LabelBlur");
+        LabelScrimText.Text = LocalizationService.T("LabelScrim");
+
+        SecBurstText.Text = LocalizationService.T("SecBurst");
+        LblBurstSpeed.Text = LocalizationService.T("CfgBurstSpeed");
+        HintBurstSpeedText.Text = LocalizationService.T("HintBurstSpeed");
+        LblBurstSec.Text = LocalizationService.T("CfgBurstSec");
+        HintBurstSecText.Text = LocalizationService.T("HintBurstSec");
+        LblBurstMin.Text = LocalizationService.T("CfgBurstMin");
+        HintBurstMinText.Text = LocalizationService.T("HintBurstMin");
+
+        SecStealthText.Text = LocalizationService.T("SecStealth");
+        LblHourMB.Text = LocalizationService.T("CfgHourMB");
+        HintHourMBText.Text = LocalizationService.T("HintHourMB");
+        LblDailyGB.Text = LocalizationService.T("CfgDailyGB");
+        HintDailyGBText.Text = LocalizationService.T("HintDailyGB");
+        LblTrickle.Text = LocalizationService.T("CfgTrickle");
+        HintTrickleText.Text = LocalizationService.T("HintTrickle");
+        LblCooldown.Text = LocalizationService.T("CfgCooldown");
+        HintCooldownText.Text = LocalizationService.T("HintCooldown");
+
+        SecSystemText.Text = LocalizationService.T("SecSystem");
+        CfgNotifyCheck.Content = LocalizationService.T("CheckNotify");
+        CfgTrayCloseCheck.Content = LocalizationService.T("CheckTrayClose");
+        CfgStartMinCheck.Content = LocalizationService.T("CheckStartMin");
+        CfgAutoStartCheck.Content = LocalizationService.T("CheckAutoStart");
+        BtnSaveSettings.Content = LocalizationService.T("BtnSaveSettings");
+        BtnOpenDataDir.Content = LocalizationService.T("BtnOpenDataDir");
+
+        SecWhitelistText.Text = LocalizationService.T("SecWhitelist");
+        WhitelistHintText.Text = LocalizationService.T("WhitelistHint");
+        BtnAddWhitelist.Content = LocalizationService.T("BtnAdd");
+        BtnRemoveWhitelist.Content = LocalizationService.T("BtnRemove");
+
+        // Keycap Footer
+        KeyTabText.Text = LocalizationService.T("KeyTab");
+        KeySearchText.Text = LocalizationService.T("KeySearch");
+        KeyPauseText.Text = LocalizationService.T("KeyPause");
+        KeyMinimizeText.Text = LocalizationService.T("KeyMinimize");
+        StatusFooterText.Text = LocalizationService.T("FooterDefault");
+
+        // Refresh Tray & live views
+        _tray.RefreshLanguage();
+        UpdateBackgroundPathLabel();
+
+        if (_latestSnapshot != null)
+        {
+            UpdateHeaderAndKpis(_latestSnapshot);
+            RefreshProcessGrid(_latestSnapshot);
+            RefreshLeaderboard(_latestSnapshot);
+            UpdateSelectedInspector(_latestSnapshot);
+        }
+        else
+        {
+            ModeBadgeText.Text = Win32ProcessApi.IsRunningAsAdministrator()
+                ? LocalizationService.T("ModeAdminEtw")
+                : LocalizationService.T("ModeStandard");
+            ModeSubText.Text = Win32ProcessApi.IsRunningAsAdministrator()
+                ? LocalizationService.T("ModeNoteEtw")
+                : LocalizationService.T("ModeNoteStd");
+        }
+
+        RefreshAlertsList();
+        if (_selectedAlert != null) RenderSelectedAlert(_selectedAlert);
+    }
+
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingSettings) return;
+        if (sender is not System.Windows.Controls.ComboBox cb || cb.SelectedValue is not string code) return;
+
+        _isLoadingSettings = true;
+        try
+        {
+            QuickLangComboBox.SelectedValue = code;
+            SettingsLangComboBox.SelectedValue = code;
+        }
+        finally
+        {
+            _isLoadingSettings = false;
+        }
+
+        LocalizationService.SetLanguage(code);
+        _coordinator.Config.Language = code;
+        _coordinator.UpdateConfig(_coordinator.Config);
+        ApplyLocalization();
+
+        string nativeName = LocalizationService.SupportedLanguages
+            .FirstOrDefault(l => l.Code.Equals(code, StringComparison.OrdinalIgnoreCase))?.NativeName ?? code;
+        SetFooterStatus(LocalizationService.T("StatusLangChanged", nativeName));
+    }
+
+    public void ShowAndActivate(int sectionIndex = -1)
+    {
+        if (sectionIndex >= 0 && sectionIndex <= 3)
+            SwitchSection(sectionIndex);
+
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+    }
+
+    private void SwitchSection(int index)
+    {
+        _currentSectionIndex = index;
+        ViewMonitor.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ViewAlerts.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
+        ViewLeaderboard.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+        ViewSettings.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+
+        NavMonitor.IsChecked = index == 0;
+        NavAlerts.IsChecked = index == 1;
+        NavLeaderboard.IsChecked = index == 2;
+        NavSettings.IsChecked = index == 3;
+
+        UpdateSectionTitle(index);
+    }
+
+    private void UpdateSectionTitle(int index)
+    {
+        switch (index)
+        {
+            case 0:
+                SectionEyebrowText.Text = "LIVE MONITOR · REAL-TIME DISK TELEMETRY";
+                SectionTitleText.Text = LocalizationService.T("SecTitle0");
+                break;
+            case 1:
+                SectionEyebrowText.Text = "ANOMALY LOG · ROOT CAUSE & COUNTERMEASURES";
+                SectionTitleText.Text = LocalizationService.T("SecTitle1");
+                break;
+            case 2:
+                SectionEyebrowText.Text = "WRITE RANKING · STEALTH WRITER DETECTOR";
+                SectionTitleText.Text = LocalizationService.T("SecTitle2");
+                break;
+            case 3:
+                SectionEyebrowText.Text = "PREFERENCES · LANGUAGE, THEME & THRESHOLDS";
+                SectionTitleText.Text = LocalizationService.T("SecTitle3");
+                break;
+        }
+    }
+
+    private void UpdateBackgroundPathLabel()
+    {
+        var cfg = _coordinator.Config;
+        if (!cfg.UseBackgroundImage)
+        {
+            BgCurrentPathText.Text = LocalizationService.T("BgDisabledLabel");
+        }
+        else if (!string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath) && File.Exists(cfg.CustomBackgroundPath))
+        {
+            BgCurrentPathText.Text = LocalizationService.T("BgCustomLabel", cfg.CustomBackgroundPath);
+        }
+        else
+        {
+            BgCurrentPathText.Text = LocalizationService.T("BgDefaultLabel");
+        }
+    }
+
+    private void ApplyBackgroundAppearance()
+    {
+        var cfg = _coordinator.Config;
+
+        BackdropBlurEffect.Radius = Math.Clamp(cfg.BackgroundBlurRadius, 0, 20);
+        BackdropScrimLayer.Opacity = Math.Clamp(cfg.BackgroundScrimOpacity, 0.35, 0.95);
+
+        if (!cfg.UseBackgroundImage || string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath) || !File.Exists(cfg.CustomBackgroundPath))
+        {
+            BackdropImage.Source = null;
+            BackdropImage.Visibility = Visibility.Collapsed;
+            UpdateBackgroundPathLabel();
+            return;
+        }
+
+        BackdropImage.Visibility = Visibility.Visible;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(cfg.CustomBackgroundPath, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            BackdropImage.Source = bmp;
+        }
+        catch
+        {
+            BackdropImage.Source = null;
+            BackdropImage.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateBackgroundPathLabel();
+    }
+
+    public void TogglePause()
+    {
+        _coordinator.IsPaused = !_coordinator.IsPaused;
+        PauseButton.Content = _coordinator.IsPaused ? LocalizationService.T("BtnResume") : LocalizationService.T("BtnPause");
+        SetFooterStatus(_coordinator.IsPaused ? LocalizationService.T("StatusPaused") : LocalizationService.T("StatusResumed"));
+    }
+
+    public void RequestElevation()
+    {
+        if (Win32ProcessApi.IsRunningAsAdministrator()) return;
+
+        var confirm = System.Windows.MessageBox.Show(
+            LocalizationService.T("MsgElevateBody"),
+            LocalizationService.T("MsgElevateTitle"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        if (ProcessActionService.RelaunchAsAdministrator())
+        {
+            _allowClose = true;
+            _exitAppAction();
+        }
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (!_allowClose && _coordinator.Config.MinimizeToTrayOnClose)
+        {
+            e.Cancel = true;
+            Hide();
+            _tray.ShowInfoNotification(
+                LocalizationService.T("TrayMinimizedTitle"),
+                LocalizationService.T("TrayMinimizedBody"));
+            return;
+        }
+
+        base.OnClosing(e);
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        bool typingInInput = Keyboard.FocusedElement is System.Windows.Controls.TextBox;
+
+        if (e.Key == Key.Escape)
+        {
+            if (typingInInput)
+            {
+                Keyboard.ClearFocus();
+                e.Handled = true;
+                return;
+            }
+            if (_coordinator.Config.MinimizeToTrayOnClose)
+            {
+                Hide();
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (typingInInput) return;
+
+        switch (e.Key)
+        {
+            case Key.D1:
+            case Key.NumPad1:
+                SwitchSection(0);
+                e.Handled = true;
+                break;
+            case Key.D2:
+            case Key.NumPad2:
+                SwitchSection(1);
+                e.Handled = true;
+                break;
+            case Key.D3:
+            case Key.NumPad3:
+                SwitchSection(2);
+                e.Handled = true;
+                break;
+            case Key.D4:
+            case Key.NumPad4:
+                SwitchSection(3);
+                e.Handled = true;
+                break;
+            case Key.OemQuestion:
+            case Key.Divide:
+                SwitchSection(0);
+                SearchBox.Focus();
+                e.Handled = true;
+                break;
+            case Key.P:
+                TogglePause();
+                e.Handled = true;
+                break;
+            case Key.T:
+                TestNotificationButton_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                break;
+        }
+    }
+
+    private void OnSnapshotUpdated(MonitorTickSnapshot snapshot)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _latestSnapshot = snapshot;
+            UpdateHeaderAndKpis(snapshot);
+            UpdateSparkline(snapshot.SpeedHistoryMBps);
+            RefreshProcessGrid(snapshot);
+            RefreshLeaderboard(snapshot);
+            UpdateSelectedInspector(snapshot);
+
+            var worst = snapshot.Processes.Any(p => p.Status == AlertSeverity.Critical && !p.IsWhitelisted && !p.IsSnoozed)
+                ? AlertSeverity.Critical
+                : snapshot.Processes.Any(p => p.Status == AlertSeverity.Warning && !p.IsWhitelisted && !p.IsSnoozed)
+                    ? AlertSeverity.Warning
+                    : AlertSeverity.Info;
+
+            _tray.UpdateStatus(snapshot.TotalWriteBytesPerSec, snapshot.TodayTotalBytes, worst, snapshot.IsPaused);
+            LastTickText.Text = DateTime.Now.ToString("HH:mm:ss");
+        });
+    }
+
+    private void OnAnomalyDetected(AnomalyAlert alert)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_coordinator.Config.EnableNotifications)
+            {
+                _tray.ShowAnomalyNotification(alert);
+            }
+
+            RefreshAlertsList(selectFirst: _selectedAlert == null);
+            SetFooterStatus($"{alert.ProcessName} — {alert.TriggerReason}");
+        });
+    }
+
+    private void UpdateHeaderAndKpis(MonitorTickSnapshot snap)
+    {
+        bool isEtw = snap.Mode == MonitoringMode.AdminEtw;
+        ModeBadgeText.Text = isEtw ? LocalizationService.T("ModeAdminEtw") : LocalizationService.T("ModeStandard");
+        ModeStatusDot.Fill = snap.IsPaused
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(128, 132, 142))
+            : isEtw
+                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(35, 165, 90))
+                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50));
+
+        ModeSubText.Text = isEtw ? LocalizationService.T("ModeNoteEtw") : LocalizationService.T("ModeNoteStd");
+        ElevateButton.Visibility = Win32ProcessApi.IsRunningAsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
+
+        KpiSpeedText.Text = FormatHelper.FormatSpeed(snap.TotalWriteBytesPerSec);
+        KpiActiveProcsText.Text = LocalizationService.T("ActiveProcs", snap.ActiveProcessCount);
+        KpiHourText.Text = FormatHelper.FormatBytes(snap.Last1HourTotalBytes);
+        KpiTodayText.Text = FormatHelper.FormatBytes(snap.TodayTotalBytes);
+        KpiAlertsText.Text = LocalizationService.T("KpiAlertsCount", snap.TodayAnomalyCount);
+        KpiAlertsText.Foreground = snap.TodayAnomalyCount > 0
+            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(35, 165, 90));
+
+        NavAlertBadge.Visibility = snap.TodayAnomalyCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NavAlertBadgeText.Text = snap.TodayAnomalyCount.ToString();
+    }
+
+    private void UpdateSparkline(List<double> speedsMBps)
+    {
+        double width = SparklineCanvas.ActualWidth;
+        double height = SparklineCanvas.ActualHeight;
+        if (width <= 10 || height <= 8 || speedsMBps.Count < 2) return;
+
+        double maxVal = Math.Max(2.0, speedsMBps.Max() * 1.15);
+        SparklinePeakText.Text = LocalizationService.T("SparkPeak", speedsMBps.Max());
+
+        var linePoints = new PointCollection();
+        var areaPoints = new PointCollection { new System.Windows.Point(0, height) };
+
+        double stepX = width / (speedsMBps.Count - 1);
+        for (int i = 0; i < speedsMBps.Count; i++)
+        {
+            double x = i * stepX;
+            double ratio = Math.Min(1.0, speedsMBps[i] / maxVal);
+            double y = height - (ratio * (height - 4)) - 2;
+            var pt = new System.Windows.Point(x, y);
+            linePoints.Add(pt);
+            areaPoints.Add(pt);
+        }
+
+        areaPoints.Add(new System.Windows.Point(width, height));
+        SparklineLine.Points = linePoints;
+        SparklineArea.Points = areaPoints;
+    }
+
+    private void RefreshProcessGrid(MonitorTickSnapshot snap)
+    {
+        string query = SearchBox.Text?.Trim() ?? string.Empty;
+        bool hideZero = HideZeroSpeedCheck.IsChecked == true;
+
+        IEnumerable<ProcessSnapshotView> filtered = snap.Processes;
+        if (!string.IsNullOrEmpty(query))
+        {
+            filtered = filtered.Where(p =>
+                p.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                p.ExecutablePath.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                p.TopFilePath.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (hideZero)
+        {
+            filtered = filtered.Where(p => p.WriteBytesPerSec > 0 || p.Last1MinBytes > 0);
+        }
+
+        filtered = SortComboBox.SelectedIndex switch
+        {
+            1 => filtered.OrderByDescending(p => p.Last1MinBytes).ThenByDescending(p => p.WriteBytesPerSec),
+            2 => filtered.OrderByDescending(p => p.Last1HourBytes).ThenByDescending(p => p.TodayTotalBytes),
+            3 => filtered.OrderByDescending(p => p.TodayTotalBytes).ThenByDescending(p => p.Last1HourBytes),
+            _ => filtered.OrderByDescending(p => p.WriteBytesPerSec).ThenByDescending(p => p.Last1MinBytes).ThenByDescending(p => p.TodayTotalBytes)
+        };
+
+        var list = filtered.Take(150).ToList();
+        ProcessGrid.ItemsSource = list;
+
+        if (!string.IsNullOrEmpty(_selectedProcessKey))
+        {
+            var match = list.FirstOrDefault(p => p.ProcessKey.Equals(_selectedProcessKey, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                ProcessGrid.SelectedItem = match;
+            }
+        }
+    }
+
+    private void RefreshLeaderboard(MonitorTickSnapshot snap)
+    {
+        bool byToday = RankTodayRadio.IsChecked == true;
+        var ranked = snap.Processes
+            .Select(p => new
+            {
+                Proc = p,
+                Vol = byToday ? p.TodayTotalBytes : p.Last1HourBytes
+            })
+            .Where(x => x.Vol > 0)
+            .OrderByDescending(x => x.Vol)
+            .Take(30)
+            .ToList();
+
+        long grandTotal = Math.Max(1, ranked.Sum(x => x.Vol));
+
+        var rows = ranked.Select((x, idx) => new LeaderboardRowView
+        {
+            Rank = idx + 1,
+            ProcessName = x.Proc.ProcessName,
+            VolumeBytes = x.Vol,
+            SharePercent = (x.Vol * 100.0) / grandTotal,
+            AnomalyCount = x.Proc.AnomalyCountToday,
+            PathHint = !string.IsNullOrEmpty(x.Proc.TopFilePath)
+                ? x.Proc.TopFilePath
+                : (!string.IsNullOrEmpty(x.Proc.ExecutablePath) ? x.Proc.ExecutablePath : LocalizationService.T("UnknownPath"))
+        }).ToList();
+
+        LeaderboardGrid.ItemsSource = rows;
+    }
+
+    private void UpdateSelectedInspector(MonitorTickSnapshot snap)
+    {
+        if (string.IsNullOrEmpty(_selectedProcessKey)) return;
+
+        var proc = snap.Processes.FirstOrDefault(p => p.ProcessKey.Equals(_selectedProcessKey, StringComparison.OrdinalIgnoreCase));
+        if (proc == null) return;
+
+        RenderInspector(proc);
+    }
+
+    private void RenderInspector(ProcessSnapshotView proc)
+    {
+        InspectorEmptyHint.Visibility = Visibility.Collapsed;
+        InspectorContentPanel.Visibility = Visibility.Visible;
+
+        InspProcName.Text = proc.ProcessName;
+        InspProcPid.Text = proc.IsRunning ? $" (PID {proc.Pid})" : $" ({LocalizationService.T("StateExited")})";
+        InspProcPath.Text = string.IsNullOrEmpty(proc.ExecutablePath) ? LocalizationService.T("InspPathUnknown") : proc.ExecutablePath;
+        InspProcMetrics.Text = LocalizationService.T("InspMetricsFmt", proc.SpeedDisplay, proc.Last1MinDisplay, proc.Last1HourDisplay, proc.TodayTotalDisplay);
+
+        bool isCritical = ProcessActionService.IsCriticalSystemProcess(proc.ProcessName);
+        InspSuspendBtn.Content = proc.IsSuspended ? LocalizationService.T("BtnResumeProc") : LocalizationService.T("BtnSuspend");
+        InspSuspendBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
+        InspKillBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
+        InspOpenTargetBtn.IsEnabled = proc.TopFiles.Count > 0;
+
+        var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
+        InspDiagCategory.Text = diag.Category.ToUpperInvariant();
+        InspDiagTitle.Text = diag.Title;
+        InspDiagSummary.Text = diag.RootCauseSummary;
+
+        InspSignalsPanel.Children.Clear();
+        foreach (var sig in diag.PathSignals)
+        {
+            InspSignalsPanel.Children.Add(new TextBlock
+            {
+                Text = sig,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(237, 247, 206)),
+                FontSize = 11.6,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+        }
+
+        InspCountermeasuresPanel.Children.Clear();
+        for (int i = 0; i < diag.Countermeasures.Count; i++)
+        {
+            InspCountermeasuresPanel.Children.Add(new TextBlock
+            {
+                Text = $"{i + 1}. {diag.Countermeasures[i]}",
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 209, 215)),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.5,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+        }
+
+        RenderTopFilesPanel(InspTopFilesPanel, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
+    }
+
+    private void RenderTopFilesPanel(StackPanel container, List<FileWriteStat> files, bool isEtwMode)
+    {
+        container.Children.Clear();
+        if (files.Count == 0)
+        {
+            container.Children.Add(new TextBlock
+            {
+                Text = isEtwMode ? LocalizationService.T("FilesNoneEtw") : LocalizationService.T("FilesNeedAdmin"),
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(127, 151, 161)),
+                FontSize = 11.8,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            });
+            return;
+        }
+
+        foreach (var f in files)
+        {
+            var row = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
+            row.Children.Add(new TextBlock
+            {
+                Text = LocalizationService.T("FileWritesFmt", FormatHelper.FormatBytes(f.TotalBytes), f.WriteCount),
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193)),
+                FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+                FontSize = 11.3
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = f.FilePath,
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 209, 215)),
+                FontSize = 11.3,
+                TextWrapping = TextWrapping.Wrap
+            });
+            container.Children.Add(row);
+        }
+    }
+
+    private void RefreshAlertsList(bool selectFirst = false)
+    {
+        var alerts = _coordinator.GetRecentAlerts()
+            .Select(a => new AlertListItemView { Alert = a })
+            .ToList();
+
+        AlertsListBox.ItemsSource = alerts;
+        if (selectFirst && alerts.Count > 0)
+        {
+            AlertsListBox.SelectedIndex = 0;
+        }
+    }
+
+    private void RenderSelectedAlert(AnomalyAlert alert)
+    {
+        _selectedAlert = alert;
+        AlertDetailEmptyHint.Visibility = Visibility.Collapsed;
+        AlertDetailPanel.Visibility = Visibility.Visible;
+
+        // Re-analyze in active UI language for live localized countermeasures
+        var diag = DiagnosisEngine.Analyze(alert.ProcessName, alert.ExecutablePath, alert.TopFiles);
+
+        AlertDetailTitle.Text = $"{alert.ProcessName} — {FormatHelper.FormatAnomalyType(alert.AnomalyType)}";
+        AlertDetailMeta.Text =
+            $"{alert.Timestamp:yyyy-MM-dd HH:mm:ss}  |  PID {alert.Pid}\n" +
+            $"{alert.TriggerReason}\n" +
+            $"{alert.CurrentSpeedMBps:0.0} MB/s  |  1m {alert.Last1MinMB:0.0} MB  |  1h {alert.Last1HourMB:0.0} MB  |  {LocalizationService.T("ColToday")} {alert.TodayTotalMB:0.0} MB";
+
+        AlertDiagTitle.Text = $"[{diag.Category}] {diag.Title}";
+        AlertDiagSummary.Text = diag.RootCauseSummary;
+
+        AlertCountermeasuresPanel.Children.Clear();
+        for (int i = 0; i < diag.Countermeasures.Count; i++)
+        {
+            AlertCountermeasuresPanel.Children.Add(new TextBlock
+            {
+                Text = $"{i + 1}. {diag.Countermeasures[i]}",
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 209, 215)),
+                FontSize = 12.2,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+        }
+
+        RenderTopFilesPanel(AlertTopFilesPanel, alert.TopFiles, true);
+    }
+
+    private void LoadSettingsIntoUi()
+    {
+        _isLoadingSettings = true;
+        try
+        {
+            var cfg = _coordinator.Config;
+            CfgBurstSpeedBox.Text = cfg.BurstSpeedMBps.ToString("0.#");
+            CfgBurstSecBox.Text = cfg.BurstDurationSeconds.ToString();
+            CfgBurstMinBox.Text = cfg.BurstPerMinuteMB.ToString("0.#");
+            CfgHourMBBox.Text = cfg.StealthHourlyMB.ToString("0.#");
+            CfgDailyGBBox.Text = cfg.StealthDailyGB.ToString("0.##");
+            CfgTrickleMBBox.Text = cfg.SustainedTrickleMBPerMin.ToString("0.#");
+            CfgTrickleMinBox.Text = cfg.SustainedTrickleMinutes.ToString();
+            CfgCooldownBox.Text = cfg.AlertCooldownMinutes.ToString();
+
+            CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
+            CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
+            CfgStartMinCheck.IsChecked = cfg.StartMinimized;
+            CfgAutoStartCheck.IsChecked = Win32ProcessApi.IsAutoStartEnabled();
+
+            CfgUseBgCheck.IsChecked = cfg.UseBackgroundImage;
+            CfgBlurSlider.Value = Math.Clamp(cfg.BackgroundBlurRadius, 0, 20);
+            CfgScrimSlider.Value = Math.Clamp(cfg.BackgroundScrimOpacity, 0.35, 0.95);
+            CfgBlurValueText.Text = $"{CfgBlurSlider.Value:0} px";
+            CfgScrimValueText.Text = $"{CfgScrimSlider.Value * 100:0}%";
+
+            RefreshWhitelistUi();
+        }
+        finally
+        {
+            _isLoadingSettings = false;
+        }
+    }
+
+    private void RefreshWhitelistUi()
+    {
+        WhitelistBox.ItemsSource = null;
+        WhitelistBox.ItemsSource = _coordinator.Config.Whitelist.OrderBy(x => x).ToList();
+    }
+
+    private ProcessSnapshotView? GetSelectedProcess()
+    {
+        if (string.IsNullOrEmpty(_selectedProcessKey) || _latestSnapshot == null) return null;
+        return _latestSnapshot.Processes.FirstOrDefault(p => p.ProcessKey.Equals(_selectedProcessKey, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void SetFooterStatus(string message)
+    {
+        StatusFooterText.Text = message;
+    }
+
+    // --- Navigation & Appearance Handlers ---
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (ViewMonitor == null) return;
+        if (sender == NavMonitor) SwitchSection(0);
+        else if (sender == NavAlerts) SwitchSection(1);
+        else if (sender == NavLeaderboard) SwitchSection(2);
+        else if (sender == NavSettings) SwitchSection(3);
+    }
+
+    private void BgControl_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingSettings) return;
+        _coordinator.Config.UseBackgroundImage = CfgUseBgCheck.IsChecked == true;
+        ApplyBackgroundAppearance();
+        _coordinator.UpdateConfig(_coordinator.Config);
+    }
+
+    private void BgSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isLoadingSettings || CfgBlurValueText == null || CfgScrimValueText == null) return;
+        _coordinator.Config.BackgroundBlurRadius = Math.Round(CfgBlurSlider.Value, 1);
+        _coordinator.Config.BackgroundScrimOpacity = Math.Round(CfgScrimSlider.Value, 2);
+        CfgBlurValueText.Text = $"{CfgBlurSlider.Value:0} px";
+        CfgScrimValueText.Text = $"{CfgScrimSlider.Value * 100:0}%";
+        ApplyBackgroundAppearance();
+    }
+
+    private void ChooseBackground_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = LocalizationService.T("BtnChooseBg"),
+            Filter = "Images (*.jpg;*.jpeg;*.png;*.bmp;*.webp)|*.jpg;*.jpeg;*.png;*.bmp;*.webp|All Files (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            _coordinator.Config.CustomBackgroundPath = dialog.FileName;
+            _coordinator.Config.UseBackgroundImage = true;
+            _isLoadingSettings = true;
+            CfgUseBgCheck.IsChecked = true;
+            _isLoadingSettings = false;
+            ApplyBackgroundAppearance();
+            _coordinator.UpdateConfig(_coordinator.Config);
+            SetFooterStatus(LocalizationService.T("StatusBgApplied", Path.GetFileName(dialog.FileName)));
+        }
+    }
+
+    private void ResetBackground_Click(object sender, RoutedEventArgs e)
+    {
+        _coordinator.Config.CustomBackgroundPath = string.Empty;
+        _coordinator.Config.UseBackgroundImage = true;
+        _coordinator.Config.BackgroundBlurRadius = 5.0;
+        _coordinator.Config.BackgroundScrimOpacity = 0.78;
+
+        _isLoadingSettings = true;
+        CfgUseBgCheck.IsChecked = true;
+        CfgBlurSlider.Value = 5.0;
+        CfgScrimSlider.Value = 0.78;
+        CfgBlurValueText.Text = "5 px";
+        CfgScrimValueText.Text = "78%";
+        _isLoadingSettings = false;
+
+        ApplyBackgroundAppearance();
+        _coordinator.UpdateConfig(_coordinator.Config);
+        SetFooterStatus(LocalizationService.T("StatusBgReset"));
+    }
+
+    // --- Event Handlers ---
+
+    private void ElevateButton_Click(object sender, RoutedEventArgs e) => RequestElevation();
+    private void PauseButton_Click(object sender, RoutedEventArgs e) => TogglePause();
+
+    private void TestNotificationButton_Click(object sender, RoutedEventArgs e)
+    {
+        _tray.ShowInfoNotification(
+            LocalizationService.T("TrayTestTitle"),
+            LocalizationService.T("TrayTestBody"));
+        SetFooterStatus(LocalizationService.T("StatusTestSent"));
+    }
+
+    private void ExitButton_Click(object sender, RoutedEventArgs e)
+    {
+        _allowClose = true;
+        _exitAppAction();
+    }
+
+    private void SparklineCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_latestSnapshot != null)
+            UpdateSparkline(_latestSnapshot.SpeedHistoryMBps);
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (_latestSnapshot != null) RefreshProcessGrid(_latestSnapshot);
+    }
+
+    private void SortComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_latestSnapshot != null) RefreshProcessGrid(_latestSnapshot);
+    }
+
+    private void FilterCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_latestSnapshot != null) RefreshProcessGrid(_latestSnapshot);
+    }
+
+    private void ProcessGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ProcessGrid.SelectedItem is ProcessSnapshotView proc)
+        {
+            _selectedProcessKey = proc.ProcessKey;
+            RenderInspector(proc);
+        }
+    }
+
+    private void InspOpenExe_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        SetFooterStatus(ProcessActionService.OpenProcessLocation(proc.ExecutablePath).Message);
+    }
+
+    private void InspOpenTarget_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        SetFooterStatus(ProcessActionService.OpenTargetFileOrFolder(proc.TopFilePath).Message);
+    }
+
+    private void InspSuspend_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        var res = ProcessActionService.ToggleSuspend(proc.Pid, proc.ProcessName, proc.IsSuspended);
+        if (res.Success)
+            _coordinator.MarkSuspended(proc.ProcessKey, !proc.IsSuspended);
+        SetFooterStatus(res.Message);
+    }
+
+    private void InspKill_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+
+        var confirm = System.Windows.MessageBox.Show(
+            LocalizationService.T("MsgKillBody", proc.ProcessName, proc.Pid),
+            LocalizationService.T("MsgKillTitle"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+        SetFooterStatus(ProcessActionService.TerminateProcess(proc.Pid, proc.ProcessName).Message);
+    }
+
+    private void InspSnooze_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        _coordinator.SnoozeProcess(proc.ProcessName, TimeSpan.FromHours(1));
+        SetFooterStatus(LocalizationService.T("StatusSnoozed", proc.ProcessName));
+    }
+
+    private void InspWhitelist_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        _coordinator.AddToWhitelist(proc.ProcessName);
+        RefreshWhitelistUi();
+        SetFooterStatus(LocalizationService.T("StatusWhitelisted", proc.ProcessName));
+    }
+
+    private void InspCopyReport_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+
+        var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
+        string report = ProcessActionService.BuildDiagnosticReport(
+            proc.ProcessName, proc.Pid, proc.ExecutablePath,
+            proc.WriteBytesPerSec, proc.Last1MinBytes, proc.Last1HourBytes, proc.TodayTotalBytes,
+            proc.TopFiles, diag, _coordinator.ActiveMode);
+
+        System.Windows.Clipboard.SetText(report);
+        SetFooterStatus(LocalizationService.T("StatusCopied"));
+    }
+
+    private void AlertsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AlertsListBox.SelectedItem is AlertListItemView item)
+        {
+            RenderSelectedAlert(item.Alert);
+        }
+    }
+
+    private void ClearAlerts_Click(object sender, RoutedEventArgs e)
+    {
+        _coordinator.ClearAlerts();
+        _selectedAlert = null;
+        AlertDetailPanel.Visibility = Visibility.Collapsed;
+        AlertDetailEmptyHint.Visibility = Visibility.Visible;
+        RefreshAlertsList();
+        SetFooterStatus(LocalizationService.T("StatusClearedAlerts"));
+    }
+
+    private void AlertOpenExe_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedAlert == null) return;
+        SetFooterStatus(ProcessActionService.OpenProcessLocation(_selectedAlert.ExecutablePath).Message);
+    }
+
+    private void AlertOpenTarget_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedAlert == null) return;
+        SetFooterStatus(ProcessActionService.OpenTargetFileOrFolder(_selectedAlert.TopFiles.FirstOrDefault()?.FilePath).Message);
+    }
+
+    private void AlertWhitelist_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedAlert == null) return;
+        _coordinator.AddToWhitelist(_selectedAlert.ProcessName);
+        RefreshWhitelistUi();
+        SetFooterStatus(LocalizationService.T("StatusWhitelisted", _selectedAlert.ProcessName));
+    }
+
+    private void AlertCopyReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedAlert == null) return;
+        var diag = DiagnosisEngine.Analyze(_selectedAlert.ProcessName, _selectedAlert.ExecutablePath, _selectedAlert.TopFiles);
+        string report = ProcessActionService.BuildDiagnosticReport(
+            _selectedAlert.ProcessName, _selectedAlert.Pid, _selectedAlert.ExecutablePath,
+            _selectedAlert.CurrentSpeedMBps * 1024 * 1024,
+            (long)(_selectedAlert.Last1MinMB * 1024 * 1024),
+            (long)(_selectedAlert.Last1HourMB * 1024 * 1024),
+            (long)(_selectedAlert.TodayTotalMB * 1024 * 1024),
+            _selectedAlert.TopFiles, diag, _coordinator.ActiveMode);
+
+        System.Windows.Clipboard.SetText(report);
+        SetFooterStatus(LocalizationService.T("StatusCopied"));
+    }
+
+    private void LeaderboardScope_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_latestSnapshot != null) RefreshLeaderboard(_latestSnapshot);
+    }
+
+    private void SaveSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (!double.TryParse(CfgBurstSpeedBox.Text, out double burstSpeed) || burstSpeed <= 0 ||
+            !int.TryParse(CfgBurstSecBox.Text, out int burstSec) || burstSec < 2 ||
+            !double.TryParse(CfgBurstMinBox.Text, out double burstMin) || burstMin <= 0 ||
+            !double.TryParse(CfgHourMBBox.Text, out double hourMB) || hourMB <= 0 ||
+            !double.TryParse(CfgDailyGBBox.Text, out double dailyGB) || dailyGB <= 0 ||
+            !double.TryParse(CfgTrickleMBBox.Text, out double trickleMB) || trickleMB <= 0 ||
+            !int.TryParse(CfgTrickleMinBox.Text, out int trickleMin) || trickleMin < 1 ||
+            !int.TryParse(CfgCooldownBox.Text, out int cooldown) || cooldown < 1)
+        {
+            System.Windows.MessageBox.Show(
+                LocalizationService.T("MsgSettingsInvalidBody"),
+                LocalizationService.T("MsgSettingsInvalidTitle"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var cfg = _coordinator.Config;
+        cfg.BurstSpeedMBps = burstSpeed;
+        cfg.BurstDurationSeconds = burstSec;
+        cfg.BurstPerMinuteMB = burstMin;
+        cfg.StealthHourlyMB = hourMB;
+        cfg.StealthDailyGB = dailyGB;
+        cfg.SustainedTrickleMBPerMin = trickleMB;
+        cfg.SustainedTrickleMinutes = trickleMin;
+        cfg.AlertCooldownMinutes = cooldown;
+        cfg.EnableNotifications = CfgNotifyCheck.IsChecked == true;
+        cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
+        cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;
+        cfg.StartWithWindows = CfgAutoStartCheck.IsChecked == true;
+        cfg.UseBackgroundImage = CfgUseBgCheck.IsChecked == true;
+        cfg.BackgroundBlurRadius = Math.Round(CfgBlurSlider.Value, 1);
+        cfg.BackgroundScrimOpacity = Math.Round(CfgScrimSlider.Value, 2);
+        cfg.Language = LocalizationService.CurrentLanguage;
+
+        _coordinator.UpdateConfig(cfg);
+        var autoStartRes = Win32ProcessApi.SetAutoStart(cfg.StartWithWindows);
+
+        SetFooterStatus(LocalizationService.T("StatusSaved", autoStartRes.Message));
+    }
+
+    private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{_storage.DataDirectory}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            SetFooterStatus(ex.Message);
+        }
+    }
+
+    private void AddWhitelist_Click(object sender, RoutedEventArgs e)
+    {
+        string name = NewWhitelistBox.Text?.Trim() ?? string.Empty;
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            name = name[..^4];
+
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        _coordinator.AddToWhitelist(name);
+        NewWhitelistBox.Clear();
+        RefreshWhitelistUi();
+        SetFooterStatus(LocalizationService.T("StatusWhitelisted", name));
+    }
+
+    private void RemoveWhitelist_Click(object sender, RoutedEventArgs e)
+    {
+        if (WhitelistBox.SelectedItem is string name)
+        {
+            if (name.Equals("SSDGuard", StringComparison.OrdinalIgnoreCase)) return;
+            _coordinator.RemoveFromWhitelist(name);
+            RefreshWhitelistUi();
+            SetFooterStatus(LocalizationService.T("StatusRemovedWhitelist", name));
+        }
+    }
+}

@@ -1,0 +1,71 @@
+# 🛡️ SSDGuard
+
+**Windows Real-Time SSD Write Anomaly Monitor, Alert & Countermeasure Sentinel**  
+**Windows SSD 異常寫入即時監視、桌面警報與自動診斷對策工具**
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-080E13?style=flat-square&logo=windows)](https://github.com/coco08086/SSDGuard/releases)
+[![.NET](https://img.shields.io/badge/.NET-10.0%20WPF-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-MIT-B9D9C1?style=flat-square)](LICENSE)
+
+> Catch programs secretly hammering your SSD (runaway VPN logs, GPU driver Instant Replay / telemetry loops, IDE / AI plugin crash-loops, browser cache thrashing) with real-time native notifications, exact written file paths, and actionable countermeasures — while SSDGuard itself keeps near-zero SSD wear.
+
+---
+
+## ✨ Key Features / 核心特色
+
+- **Dual-Mode Monitoring Engine / 雙模式監控引擎**
+  - **Standard Mode (No Admin Required)**: Per-process real-time write speed, 1-minute, 1-hour, and daily totals via Win32 `GetProcessIoCounters`.
+  - **Admin Deep Mode (Kernel ETW)**: Tracks **true physical disk writes (`DiskIO`)**, **exact file paths (`FileIO`)** (normalized to `C:\...`), and kernel/driver writes (`System PID 4`). Switchable with one click.
+- **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
+  - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
+  - Smart cooldown with automatic re-alerting if volume doubles, plus Whitelist & 1-hour Snooze.
+- **Built-in Root-Cause Diagnosis & Path Heuristics / 常見禍首自動診斷引擎**
+  - Built-in countermeasure playbooks for **NordVPN / VPNs, NVIDIA Drivers, AMD Adrenalin, Antigravity / VS Code / AI Plugins & MCP, Node/Electron, Browsers, Windows Defender / SearchIndexer / System**.
+  - Automatic file-path signal detection for `.log/.etl` floods, `.sqlite/.db-wal` churn, `pagefile.sys` memory swapping, and `.dmp` crash loops.
+- **One-Click Countermeasures / 一鍵快速處置**
+  - Open App Folder, Open Written Target Folder, Suspend / Resume Process (`NtSuspendProcess`), Safe Terminate (with critical Windows process guard), Snooze 1h, Whitelist, and Copy Diagnostic Report.
+- **Atmospheric Dark HUD + Custom Background / 氛圍深色 HUD 與自訂背景**
+  - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
+- **6 Languages (Live Switching) / 六國語言即時切換**
+  - `繁體中文 (台灣)` · `简体中文` · `English` · `日本語` · `한국어` · `Deutsch`
+- **Near-Zero Self SSD Wear / 工具自身絕不偷寫 SSD**
+  - All sliding windows and file statistics stay in RAM; tiny JSON settings/history only flush on change, alert, or every 15 minutes when dirty.
+
+---
+
+## 📦 Installation / 安裝方式
+
+1. Download `SSDGuard-Setup-1.2.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
+2. Run the installer — creates Start Menu shortcuts for both Standard Mode and **Admin Deep Mode (ETW)**.
+
+---
+
+## 🛠️ Build from Source / 從原始碼建置
+
+### Prerequisites
+- Windows 10 / 11 (x64)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Optional: [Inno Setup 6](https://jrsoftware.org/isinfo.php) (to build the Windows installer)
+
+### Build & Run
+```powershell
+dotnet build SSDGuard.csproj -c Release
+.\bin\Release\net10.0-windows\SSDGuard.exe
+```
+
+### Run Automated Self-Test
+```powershell
+.\bin\Release\net10.0-windows\SSDGuard.exe --selftest
+```
+
+### Build Windows Installer (Inno Setup 6)
+```powershell
+dotnet publish SSDGuard.csproj -c Release -o publish
+ISCC.exe Installer\SSDGuard.iss
+```
+
+---
+
+## 📄 License
+
+Released under the [MIT License](LICENSE).

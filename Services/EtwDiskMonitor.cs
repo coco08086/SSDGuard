@@ -1,0 +1,255 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Diagnostics.Tracing.Parsers;
+using Microsoft.Diagnostics.Tracing.Session;
+using SSDGuard.Native;
+
+namespace SSDGuard.Services;
+
+public class EtwWriteBatchItem
+{
+    public int Pid { get; set; }
+    public string ProcessName { get; set; } = string.Empty;
+    public string ExecutablePath { get; set; } = string.Empty;
+    public long DeltaBytes { get; set; }
+    public long DeltaOps { get; set; }
+    public Dictionary<string, (long Bytes, long Ops)> FileDeltas { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// Admin-mode real-time Kernel ETW DiskIO + FileIO monitor.
+/// Tracks actual disk write bytes, exact file paths, and System/Driver (PID 4) writes.
+/// </summary>
+public sealed class EtwDiskMonitor : IDisposable
+{
+    private const string SessionName = "SSDGuard_DiskMonitor";
+
+    private TraceEventSession? _session;
+    private Task? _processingTask;
+    private readonly object _batchLock = new();
+    private Dictionary<int, EtwWriteBatchItem> _pendingByPid = new();
+    private readonly ConcurrentDictionary<int, (string Name, string Path, DateTime LastChecked)> _procInfoCache = new();
+    private bool _disposed;
+
+    public bool IsRunning { get; private set; }
+    public string? LastError { get; private set; }
+
+    public bool TryStart()
+    {
+        if (IsRunning) return true;
+
+        // Try isolated custom SystemLogger session first (Win8+), then fall back to NT Kernel Logger if needed
+        if (TryStartWithSessionName(SessionName))
+            return true;
+
+        string? firstError = LastError;
+        if (TryStartWithSessionName(KernelTraceEventParser.KernelSessionName))
+            return true;
+
+        LastError = firstError ?? LastError;
+        return false;
+    }
+
+    private bool TryStartWithSessionName(string sessionName)
+    {
+        try
+        {
+            // Clean up any orphaned session with the same name
+            if (sessionName == SessionName)
+                CleanupStaleSession();
+
+            _session = new TraceEventSession(sessionName)
+            {
+                StopOnDispose = true,
+                BufferSizeMB = 32
+            };
+
+            _session.EnableKernelProvider(
+                KernelTraceEventParser.Keywords.DiskIO |
+                KernelTraceEventParser.Keywords.DiskFileIO |
+                KernelTraceEventParser.Keywords.FileIOInit |
+                KernelTraceEventParser.Keywords.Process);
+
+            _session.Source.Kernel.DiskIOWrite += data =>
+            {
+                int pid = data.ProcessID;
+                long size = data.TransferSize;
+                if (size <= 0) return;
+
+                string procName = ResolveProcessName(pid, data.ProcessName, out string exePath);
+                string filePath = DevicePathMapper.NormalizePath(data.FileName);
+
+                lock (_batchLock)
+                {
+                    if (!_pendingByPid.TryGetValue(pid, out var item))
+                    {
+                        item = new EtwWriteBatchItem
+                        {
+                            Pid = pid,
+                            ProcessName = procName,
+                            ExecutablePath = exePath
+                        };
+                        _pendingByPid[pid] = item;
+                    }
+
+                    item.DeltaBytes += size;
+                    item.DeltaOps += 1;
+
+                    if (!string.IsNullOrEmpty(filePath))
+                    {
+                        if (item.FileDeltas.TryGetValue(filePath, out var existing))
+                        {
+                            item.FileDeltas[filePath] = (existing.Bytes + size, existing.Ops + 1);
+                        }
+                        else if (item.FileDeltas.Count < 128) // cap per-interval distinct files per pid
+                        {
+                            item.FileDeltas[filePath] = (size, 1);
+                        }
+                    }
+                }
+            };
+
+            _session.Source.Kernel.ProcessStart += data =>
+            {
+                string name = !string.IsNullOrWhiteSpace(data.ProcessName) ? data.ProcessName : $"PID_{data.ProcessID}";
+                string path = Win32ProcessApi.TryGetProcessPath(data.ProcessID) ?? data.ImageFileName ?? string.Empty;
+                _procInfoCache[data.ProcessID] = (name, path, DateTime.UtcNow);
+            };
+
+            _session.Source.Kernel.ProcessStop += data =>
+            {
+                _procInfoCache.TryRemove(data.ProcessID, out _);
+            };
+
+            IsRunning = true;
+            LastError = null;
+
+            _processingTask = Task.Factory.StartNew(() =>
+            {
+                try
+                {
+                    _session?.Source.Process();
+                }
+                catch (Exception ex)
+                {
+                    if (!_disposed)
+                    {
+                        LastError = ex.Message;
+                    }
+                }
+                finally
+                {
+                    IsRunning = false;
+                }
+            }, TaskCreationOptions.LongRunning);
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            IsRunning = false;
+            StopInternal();
+            return false;
+        }
+    }
+
+    public Dictionary<int, EtwWriteBatchItem> DrainBatch()
+    {
+        lock (_batchLock)
+        {
+            var drained = _pendingByPid;
+            _pendingByPid = new Dictionary<int, EtwWriteBatchItem>();
+            return drained;
+        }
+    }
+
+    private string ResolveProcessName(int pid, string? etwName, out string exePath)
+    {
+        if (pid == 4)
+        {
+            exePath = "Windows Kernel / Drivers (System)";
+            return "System";
+        }
+        if (pid <= 0)
+        {
+            exePath = "Windows Kernel / Idle";
+            return "System";
+        }
+
+        if (_procInfoCache.TryGetValue(pid, out var cached) &&
+            (DateTime.UtcNow - cached.LastChecked).TotalSeconds < 60)
+        {
+            exePath = cached.Path;
+            return cached.Name;
+        }
+
+        string name = etwName ?? string.Empty;
+        string path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            try
+            {
+                using var proc = Process.GetProcessById(pid);
+                name = proc.ProcessName;
+            }
+            catch
+            {
+                name = !string.IsNullOrEmpty(path)
+                    ? System.IO.Path.GetFileNameWithoutExtension(path)
+                    : $"PID_{pid}";
+            }
+        }
+        else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[..^4];
+        }
+
+        _procInfoCache[pid] = (name, path, DateTime.UtcNow);
+        exePath = path;
+        return name;
+    }
+
+    private static void CleanupStaleSession()
+    {
+        try
+        {
+            var existing = TraceEventSession.GetActiveSession(SessionName);
+            existing?.Dispose();
+        }
+        catch
+        {
+            // Ignore cleanup errors
+        }
+    }
+
+    private void StopInternal()
+    {
+        try
+        {
+            _session?.Stop(noThrow: true);
+        }
+        catch { }
+
+        try
+        {
+            _session?.Dispose();
+        }
+        catch { }
+
+        _session = null;
+        IsRunning = false;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        StopInternal();
+    }
+}

@@ -1,0 +1,754 @@
+<Window x:Class="SSDGuard.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SSDGuard — SSD 異常寫入即時守衛"
+        Icon="Assets/SSDGuard.ico"
+        Width="1300" Height="800"
+        MinWidth="1040" MinHeight="660"
+        WindowStartupLocation="CenterScreen"
+        Background="#080E13"
+        Foreground="{StaticResource TextCream}"
+        FontFamily="Segoe UI Variable Text, Microsoft JhengHei UI, Yu Gothic UI, Malgun Gothic, Segoe UI, sans-serif"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Grid Background="#080E13" ClipToBounds="True">
+        <!-- LAYER 0A: Built-in Procedural Atmospheric Obsidian-Teal Backdrop (copyright-free default) -->
+        <Grid IsHitTestVisible="False">
+            <Rectangle>
+                <Rectangle.Fill>
+                    <RadialGradientBrush Center="0.82,0.28" GradientOrigin="0.82,0.28" RadiusX="0.72" RadiusY="0.78">
+                        <GradientStop Color="#2B24464C" Offset="0.0"/>
+                        <GradientStop Color="#16142A32" Offset="0.48"/>
+                        <GradientStop Color="#00080E13" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            <Rectangle>
+                <Rectangle.Fill>
+                    <RadialGradientBrush Center="0.18,0.86" GradientOrigin="0.18,0.86" RadiusX="0.58" RadiusY="0.62">
+                        <GradientStop Color="#1CB9D9C1" Offset="0.0"/>
+                        <GradientStop Color="#00080E13" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+        </Grid>
+
+        <!-- LAYER 0B: Full-bleed Custom User Background Image -->
+        <Image x:Name="BackdropImage"
+               Stretch="UniformToFill"
+               HorizontalAlignment="Center"
+               VerticalAlignment="Center"
+               RenderOptions.BitmapScalingMode="HighQuality"
+               RenderTransformOrigin="0.5,0.5">
+            <Image.RenderTransform>
+                <ScaleTransform ScaleX="1.05" ScaleY="1.05"/>
+            </Image.RenderTransform>
+            <Image.Effect>
+                <BlurEffect x:Name="BackdropBlurEffect" Radius="5" KernelType="Gaussian"/>
+            </Image.Effect>
+        </Image>
+
+        <!-- LAYER 1: akry.st Signature Horizontal Gradient Scrim -->
+        <Grid x:Name="BackdropScrimLayer" Opacity="0.78" IsHitTestVisible="False">
+            <Rectangle>
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0.4" EndPoint="1,0.6">
+                        <GradientStop Color="#FA071318" Offset="0.0"/>
+                        <GradientStop Color="#EE071318" Offset="0.28"/>
+                        <GradientStop Color="#D4071318" Offset="0.56"/>
+                        <GradientStop Color="#9E071318" Offset="0.80"/>
+                        <GradientStop Color="#7A071318" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+            <Rectangle Height="72" VerticalAlignment="Bottom">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#00071318" Offset="0.0"/>
+                        <GradientStop Color="#E6071318" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
+        </Grid>
+
+        <!-- LAYER 2: Main HUD Layout -->
+        <Grid Margin="22,18,22,14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="184"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- LEFT VERTICAL NAVIGATION RAIL -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Minimal Geometric Brand Mark -->
+                    <StackPanel Grid.Row="0" Margin="6,6,0,26">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
+                            <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
+                        </StackPanel>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.2" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                    </StackPanel>
+
+                    <!-- Vertical Section Navigation -->
+                    <StackPanel Grid.Row="1" VerticalAlignment="Top">
+                        <RadioButton x:Name="NavMonitor" GroupName="MainNav" Style="{StaticResource HudNavItem}" IsChecked="True" Checked="Nav_Checked">
+                            <TextBlock x:Name="NavMonitorText" Text="即時監控" VerticalAlignment="Center"/>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavAlerts" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="NavAlertsText" Text="異常警報" VerticalAlignment="Center"/>
+                                <Border x:Name="NavAlertBadge" Visibility="Collapsed" Background="#33F23F43" BorderBrush="#99F23F43" BorderThickness="1" CornerRadius="2" Padding="5,0" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="NavAlertBadgeText" Text="0" FontSize="10.5" FontFamily="Consolas" Foreground="#FCA5A5"/>
+                                </Border>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavLeaderboard" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
+                            <TextBlock x:Name="NavLeaderboardText" Text="寫入排行"/>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavSettings" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
+                            <TextBlock x:Name="NavSettingsText" Text="設定與外觀"/>
+                        </RadioButton>
+
+                        <Border Height="1" Background="{StaticResource BorderHairline}" Margin="6,18,16,14"/>
+
+                        <!-- Compact Live Mode Indicator -->
+                        <StackPanel Margin="10,0,6,14">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse x:Name="ModeStatusDot" Width="7" Height="7" Fill="{StaticResource StatusWarn}" Margin="0,0,7,0"/>
+                                <TextBlock x:Name="ModeBadgeText" Text="一般模式 (I/O)" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <TextBlock x:Name="KpiActiveProcsText" Text="監控中：0 程序" FontSize="11" Foreground="{StaticResource TextDim}" Margin="14,3,0,0"/>
+                        </StackPanel>
+
+                        <!-- Quick Language Selector right on Rail for instant access -->
+                        <StackPanel Margin="6,0,10,0">
+                            <TextBlock Text="LANGUAGE" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="4,0,0,4"/>
+                            <ComboBox x:Name="QuickLangComboBox" SelectionChanged="LanguageCombo_SelectionChanged"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- Bottom Rail Quick Utilities -->
+                    <StackPanel Grid.Row="2" Margin="0,12,8,4">
+                        <Button x:Name="ElevateButton" Content="↑ 切換管理員深度模式" Style="{StaticResource HudAccentButton}" Margin="0,0,0,6" Click="ElevateButton_Click"/>
+                        <Button x:Name="PauseButton" Content="⏸  暫停監控" Style="{StaticResource HudRailAction}" Click="PauseButton_Click"/>
+                        <Button x:Name="TestNotifyButton" Content="◈  測試桌面通知" Style="{StaticResource HudRailAction}" Click="TestNotificationButton_Click"/>
+                        <Button x:Name="ExitButton" Content="×  結束 SSDGuard" Style="{StaticResource HudRailAction}" Click="ExitButton_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- RIGHT MAIN WORKSPACE -->
+                <Grid Grid.Column="2">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Editorial Header + Top-Right Corner HUD Telemetry Widget -->
+                    <Grid Grid.Row="0" Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Bottom">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                                <TextBlock Text="△" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SectionEyebrowText" Text="LIVE MONITOR · REAL-TIME DISK TELEMETRY" FontSize="10.5" Foreground="{StaticResource TextSlate}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="SectionTitleText" Text="即時監控" FontSize="29" FontWeight="Light" Foreground="{StaticResource TextCream}" Margin="0,0,0,2"/>
+                            <TextBlock x:Name="ModeSubText" Text="" FontSize="11.8" Foreground="{StaticResource TextDim}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="14,10" VerticalAlignment="Top">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="145"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="KpiSpeedLabel" Text="即時寫速" FontSize="10" Foreground="{StaticResource TextDim}"/>
+                                    <TextBlock x:Name="KpiSpeedText" Text="0 B/s" FontSize="17" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AccentGlow}" Margin="0,2,0,0"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="KpiHourLabel" Text="近 1 小時" FontSize="10" Foreground="{StaticResource TextDim}"/>
+                                    <TextBlock x:Name="KpiHourText" Text="0 MB" FontSize="16" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,2,0,0"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="KpiTodayAlertsLabel" Text="今日累計 / 警報" FontSize="10" Foreground="{StaticResource TextDim}"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                        <TextBlock x:Name="KpiTodayText" Text="0 MB" FontSize="16" FontFamily="Consolas" Foreground="{StaticResource AccentMint}"/>
+                                        <TextBlock Text=" · " FontSize="14" Foreground="{StaticResource TextDim}"/>
+                                        <TextBlock x:Name="KpiAlertsText" Text="0 次" FontSize="15" FontFamily="Consolas" Foreground="{StaticResource StatusOk}" VerticalAlignment="Bottom"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <Grid Grid.Column="6" VerticalAlignment="Center">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="32"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="SparklinePeakText" Text="峰值 0.0 MB/s" FontSize="9.5" FontFamily="Consolas" Foreground="{StaticResource TextDim}" HorizontalAlignment="Right"/>
+                                    <Canvas x:Name="SparklineCanvas" Grid.Row="1" Height="30" ClipToBounds="True" SizeChanged="SparklineCanvas_SizeChanged">
+                                        <Polygon x:Name="SparklineArea" Fill="#22B9D9C1"/>
+                                        <Polyline x:Name="SparklineLine" Stroke="#B9D9C1" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                                    </Canvas>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- ================= VIEW 0: LIVE MONITOR & INSPECTOR ================= -->
+                    <Grid x:Name="ViewMonitor" Grid.Row="1" Visibility="Visible">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.5*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="1.0*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox x:Name="SearchBox" Grid.Column="0" Margin="0,0,10,0" TextChanged="SearchBox_TextChanged"/>
+                                    <TextBlock x:Name="SearchPlaceholder" Grid.Column="0" Text="" Foreground="{StaticResource TextDim}" FontSize="12" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0"/>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                                        <TextBlock x:Name="LabelSortText" Text="排序" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" Margin="0,0,6,0" FontSize="11.5"/>
+                                        <ComboBox x:Name="SortComboBox" Width="122" SelectedIndex="0" SelectionChanged="SortComboBox_SelectionChanged">
+                                            <ComboBoxItem x:Name="SortItem0" Content="即時寫速"/>
+                                            <ComboBoxItem x:Name="SortItem1" Content="近 1 分鐘"/>
+                                            <ComboBoxItem x:Name="SortItem2" Content="近 1 小時"/>
+                                            <ComboBoxItem x:Name="SortItem3" Content="今日累計"/>
+                                        </ComboBox>
+                                    </StackPanel>
+
+                                    <CheckBox x:Name="HideZeroSpeedCheck" Grid.Column="2" Content="僅看活躍" IsChecked="False" Checked="FilterCheck_Changed" Unchecked="FilterCheck_Changed"/>
+                                </Grid>
+
+                                <DataGrid x:Name="ProcessGrid" Grid.Row="1" SelectionChanged="ProcessGrid_SelectionChanged">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn x:Name="ColProcName" Header="程式名稱" Binding="{Binding ProcessName}" Width="142"/>
+                                        <DataGridTextColumn x:Name="ColProcPid" Header="PID" Binding="{Binding Pid}" Width="58">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontFamily" Value="Consolas"/>
+                                                    <Setter Property="Foreground" Value="#8FA9B2"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProcSpeed" Header="即時寫速" Binding="{Binding SpeedDisplay}" Width="88">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontFamily" Value="Consolas"/>
+                                                    <Setter Property="Foreground" Value="#EDF7CE"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProc1Min" Header="近 1 分" Binding="{Binding Last1MinDisplay}" Width="80">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontFamily" Value="Consolas"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProc1Hour" Header="近 1 時" Binding="{Binding Last1HourDisplay}" Width="80">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontFamily" Value="Consolas"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProcToday" Header="今日累計" Binding="{Binding TodayTotalDisplay}" Width="84">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="FontFamily" Value="Consolas"/>
+                                                    <Setter Property="Foreground" Value="#B9D9C1"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProcStatus" Header="狀態" Binding="{Binding StateBadge}" Width="68"/>
+                                        <DataGridTextColumn x:Name="ColProcFile" Header="寫入目標檔案" Binding="{Binding TopFileShort}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </Grid>
+                        </Border>
+
+                        <!-- Right: Smart Diagnosis & Quick Actions Inspector -->
+                        <Border Grid.Column="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="15">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="DIAGNOSIS &amp; ACTIONS" FontSize="10" Foreground="{StaticResource AccentMint}" Margin="0,0,0,2"/>
+                                    <TextBlock x:Name="InspPanelTitleText" Text="程式診斷與一鍵應對" FontSize="15.5" FontWeight="Light" Foreground="{StaticResource TextCream}" Margin="0,0,0,10"/>
+                                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,12"/>
+
+                                    <TextBlock x:Name="InspectorEmptyHint" Text="" TextWrapping="Wrap" Foreground="{StaticResource TextSlate}" LineHeight="22" FontSize="12.2"/>
+
+                                    <StackPanel x:Name="InspectorContentPanel" Visibility="Collapsed">
+                                        <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="11,9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock x:Name="InspProcName" Text="Process" FontSize="16" FontWeight="Medium" Foreground="{StaticResource TextCream}"/>
+                                                    <TextBlock x:Name="InspProcPid" Text=" (PID 0)" FontSize="12" FontFamily="Consolas" Foreground="{StaticResource TextDim}" VerticalAlignment="Bottom" Margin="5,0,0,1"/>
+                                                </StackPanel>
+                                                <TextBlock x:Name="InspProcPath" Text="" FontSize="11" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock x:Name="InspProcMetrics" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentMint}" Margin="0,7,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <WrapPanel Margin="0,0,0,12">
+                                            <Button x:Name="InspOpenExeBtn" Content="開啟程式位置" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspOpenExe_Click"/>
+                                            <Button x:Name="InspOpenTargetBtn" Content="開啟寫入目錄" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspOpenTarget_Click"/>
+                                            <Button x:Name="InspSuspendBtn" Content="暫停程序" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspSuspend_Click"/>
+                                            <Button x:Name="InspKillBtn" Content="終止程序" Style="{StaticResource HudDangerButton}" Margin="0,0,6,6" Click="InspKill_Click"/>
+                                            <Button x:Name="InspSnoozeBtn" Content="靜音 1 小時" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspSnooze_Click"/>
+                                            <Button x:Name="InspWhitelistBtn" Content="加入白名單" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspWhitelist_Click"/>
+                                            <Button x:Name="InspCopyBtn" Content="複製診斷報告" Style="{StaticResource HudAccentButton}" Margin="0,0,6,6" Click="InspCopyReport_Click"/>
+                                        </WrapPanel>
+
+                                        <Border Background="#66071318" BorderBrush="{StaticResource AccentMint}" BorderThickness="2,0,0,0" Padding="12,9" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <TextBlock x:Name="InspDiagCategory" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,2"/>
+                                                <TextBlock x:Name="InspDiagTitle" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                                <TextBlock x:Name="InspDiagSummary" Text="" FontSize="12" Foreground="{StaticResource TextBody}" TextWrapping="Wrap" LineHeight="19.5"/>
+                                                <StackPanel x:Name="InspSignalsPanel" Margin="0,7,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock x:Name="InspCounterHeader" Text="COUNTERMEASURES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,7"/>
+                                        <StackPanel x:Name="InspCountermeasuresPanel" Margin="0,0,0,12"/>
+
+                                        <TextBlock x:Name="InspFilesHeader" Text="TARGET FILES" FontSize="10.5" Foreground="{StaticResource TextSlate}" Margin="0,0,0,7"/>
+                                        <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="10,8">
+                                            <StackPanel x:Name="InspTopFilesPanel"/>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+
+                    <!-- ================= VIEW 1: ANOMALY ALERTS ================= -->
+                    <Grid x:Name="ViewAlerts" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.1*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="1.3*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock x:Name="AlertsHeaderText" Text="" FontSize="12.5" Foreground="{StaticResource TextSlate}" VerticalAlignment="Center"/>
+                                    <Button x:Name="ClearAlertsBtn" Content="清除紀錄" Style="{StaticResource HudButton}" HorizontalAlignment="Right" Click="ClearAlerts_Click"/>
+                                </Grid>
+
+                                <ListBox x:Name="AlertsListBox" Grid.Row="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextCream}" HorizontalContentAlignment="Stretch" SelectionChanged="AlertsListBox_SelectionChanged">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Padding" Value="0"/>
+                                            <Setter Property="Margin" Value="0,0,0,6"/>
+                                            <Setter Property="Background" Value="Transparent"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="Bd" Background="#77071318" BorderBrush="#20D9ECF1" BorderThickness="1" CornerRadius="2" Padding="11,9">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#1EB9D9C1"/>
+                                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#55B9D9C1"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#28B9D9C1"/>
+                                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#B9D9C1"/>
+                                                                <Setter TargetName="Bd" Property="BorderThickness" Value="2,1,1,1"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <Grid>
+                                                    <TextBlock Text="{Binding HeaderLine}" FontWeight="SemiBold" FontSize="12.8" Foreground="{Binding AccentBrush}"/>
+                                                    <TextBlock Text="{Binding TimeText}" FontSize="11" FontFamily="Consolas" Foreground="#7F97A1" HorizontalAlignment="Right"/>
+                                                </Grid>
+                                                <TextBlock Text="{Binding TriggerReason}" FontSize="11.8" Foreground="#D4E0E5" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock Text="{Binding CategoryText}" FontSize="11" Foreground="#B9D9C1" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Column="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="16">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock x:Name="AlertDetailHeaderText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="AlertDetailEmptyHint" Text="" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" FontSize="12.5" LineHeight="21"/>
+                                    <StackPanel x:Name="AlertDetailPanel" Visibility="Collapsed">
+                                        <TextBlock x:Name="AlertDetailTitle" FontSize="17" FontWeight="Light" Foreground="{StaticResource TextCream}" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="AlertDetailMeta" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" Margin="0,6,0,12" TextWrapping="Wrap" LineHeight="19"/>
+
+                                        <WrapPanel Margin="0,0,0,12">
+                                            <Button x:Name="AlertOpenExeBtn" Content="開啟程式位置" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="AlertOpenExe_Click"/>
+                                            <Button x:Name="AlertOpenTargetBtn" Content="開啟寫入目錄" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="AlertOpenTarget_Click"/>
+                                            <Button x:Name="AlertWhitelistBtn" Content="加入白名單" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="AlertWhitelist_Click"/>
+                                            <Button x:Name="AlertCopyBtn" Content="複製完整報告" Style="{StaticResource HudAccentButton}" Margin="0,0,6,6" Click="AlertCopyReport_Click"/>
+                                        </WrapPanel>
+
+                                        <Border Background="#66071318" BorderBrush="{StaticResource AccentMint}" BorderThickness="2,0,0,0" Padding="12,9" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <TextBlock x:Name="AlertDiagTitle" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="AlertDiagSummary" FontSize="12.2" Foreground="{StaticResource TextBody}" TextWrapping="Wrap" LineHeight="20" Margin="0,5,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock x:Name="AlertStepsHeaderText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,7"/>
+                                        <StackPanel x:Name="AlertCountermeasuresPanel" Margin="0,0,0,12"/>
+
+                                        <TextBlock x:Name="AlertFilesHeaderText" Text="" FontSize="10.5" Foreground="{StaticResource TextSlate}" Margin="0,0,0,7"/>
+                                        <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="10,8">
+                                            <StackPanel x:Name="AlertTopFilesPanel"/>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+
+                    <!-- ================= VIEW 2: LEADERBOARD ================= -->
+                    <Border x:Name="ViewLeaderboard" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="14">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                <RadioButton x:Name="RankTodayRadio" GroupName="RankScope" Content="" IsChecked="True" Style="{StaticResource HudNavItem}" Width="330" Checked="LeaderboardScope_Changed"/>
+                                <RadioButton x:Name="RankHourRadio" GroupName="RankScope" Content="" Style="{StaticResource HudNavItem}" Width="310" Checked="LeaderboardScope_Changed"/>
+                            </StackPanel>
+
+                            <DataGrid x:Name="LeaderboardGrid" Grid.Row="1">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="#" Binding="{Binding Rank}" Width="46">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="Consolas"/>
+                                                <Setter Property="Foreground" Value="#8FA9B2"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn x:Name="ColRankProc" Header="程式名稱" Binding="{Binding ProcessName}" Width="180"/>
+                                    <DataGridTextColumn x:Name="ColRankVol" Header="寫入總量" Binding="{Binding VolumeDisplay}" Width="116">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="Consolas"/>
+                                                <Setter Property="Foreground" Value="#EDF7CE"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn x:Name="ColRankShare" Header="佔比" Binding="{Binding SharePercentDisplay}" Width="76">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="Consolas"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTemplateColumn x:Name="ColRankBar" Header="寫入佔比條" Width="210">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Grid Height="6" VerticalAlignment="Center" Margin="4,0">
+                                                    <Border Background="#22D9ECF1" CornerRadius="1"/>
+                                                    <Border Background="{Binding BarBrush}" CornerRadius="1" HorizontalAlignment="Left" Width="{Binding BarWidth}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn x:Name="ColRankAlerts" Header="今日警報" Binding="{Binding AnomalyCount}" Width="82">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="FontFamily" Value="Consolas"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn x:Name="ColRankPath" Header="主要路徑 / 執行檔" Binding="{Binding PathHint}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+
+                    <!-- ================= VIEW 3: SETTINGS & APPEARANCE ================= -->
+                    <Grid x:Name="ViewSettings" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.3*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="1.0*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <!-- APPEARANCE & LANGUAGE -->
+                                    <TextBlock x:Name="SecAppearanceText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,10"/>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="220"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LabelLanguageText" Text="介面語言：" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <ComboBox x:Name="SettingsLangComboBox" Grid.Column="1" SelectionChanged="LanguageCombo_SelectionChanged"/>
+                                    </Grid>
+
+                                    <CheckBox x:Name="CfgUseBgCheck" Content="" Margin="0,0,0,10" Checked="BgControl_Changed" Unchecked="BgControl_Changed"/>
+
+                                    <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="11,9" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock x:Name="BgCurrentPathText" Text="" FontSize="11.5" Foreground="{StaticResource TextSlate}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8"/>
+                                            <WrapPanel>
+                                                <Button x:Name="BtnChooseBg" Content="" Style="{StaticResource HudAccentButton}" Margin="0,0,8,0" Click="ChooseBackground_Click"/>
+                                                <Button x:Name="BtnResetBg" Content="" Style="{StaticResource HudButton}" Click="ResetBackground_Click"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="52"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LabelBlurText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <Slider x:Name="CfgBlurSlider" Grid.Column="1" Minimum="0" Maximum="20" Value="5" ValueChanged="BgSlider_ValueChanged"/>
+                                        <TextBlock x:Name="CfgBlurValueText" Grid.Column="2" Text="5 px" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource AccentMint}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,18">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="52"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LabelScrimText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <Slider x:Name="CfgScrimSlider" Grid.Column="1" Minimum="0.35" Maximum="0.95" Value="0.78" ValueChanged="BgSlider_ValueChanged"/>
+                                        <TextBlock x:Name="CfgScrimValueText" Grid.Column="2" Text="78%" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource AccentMint}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,16"/>
+
+                                    <!-- BURST THRESHOLDS -->
+                                    <TextBlock x:Name="SecBurstText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,10"/>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblBurstSpeed" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgBurstSpeedBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintBurstSpeedText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblBurstSec" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgBurstSecBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintBurstSecText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblBurstMin" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgBurstMinBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintBurstMinText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <!-- STEALTH THRESHOLDS -->
+                                    <TextBlock x:Name="SecStealthText" Text="" FontSize="10.5" Foreground="{StaticResource StatusWarn}" Margin="0,0,0,10"/>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblHourMB" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgHourMBBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintHourMBText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblDailyGB" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgDailyGBBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintDailyGBText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblTrickle" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                            <TextBox x:Name="CfgTrickleMBBox" Width="38" FontFamily="Consolas"/>
+                                            <TextBlock Text="×" VerticalAlignment="Center" Margin="3,0" Foreground="{StaticResource TextDim}"/>
+                                            <TextBox x:Name="CfgTrickleMinBox" Width="38" FontFamily="Consolas"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="HintTrickleText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="230"/>
+                                            <ColumnDefinition Width="86"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblCooldown" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <TextBox x:Name="CfgCooldownBox" Grid.Column="1" FontFamily="Consolas"/>
+                                        <TextBlock x:Name="HintCooldownText" Text="" Grid.Column="2" VerticalAlignment="Center" Foreground="{StaticResource TextDim}" Margin="10,0,0,0" FontSize="11.5"/>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,14"/>
+
+                                    <TextBlock x:Name="SecSystemText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="CfgNotifyCheck" Content="" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="CfgTrayCloseCheck" Content="" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="CfgStartMinCheck" Content="" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="CfgAutoStartCheck" Content="" Margin="0,0,0,16"/>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="BtnSaveSettings" Content="" Style="{StaticResource HudAccentButton}" Margin="0,0,10,0" Click="SaveSettings_Click"/>
+                                        <Button x:Name="BtnOpenDataDir" Content="" Style="{StaticResource HudButton}" Click="OpenDataFolder_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+
+                        <!-- Right: Whitelist Manager -->
+                        <Border Grid.Column="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock x:Name="SecWhitelistText" Grid.Row="0" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="WhitelistHintText" Grid.Row="1" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                                <ListBox x:Name="WhitelistBox" Grid.Row="2" Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" Foreground="{StaticResource TextCream}" FontFamily="Consolas" FontSize="12.5" Padding="4" Margin="0,0,0,10"/>
+
+                                <Grid Grid.Row="3">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="NewWhitelistBox" Grid.Column="0" Margin="0,0,6,0"/>
+                                    <Button x:Name="BtnAddWhitelist" Content="" Grid.Column="1" Style="{StaticResource HudAccentButton}" Margin="0,0,6,0" Click="AddWhitelist_Click"/>
+                                    <Button x:Name="BtnRemoveWhitelist" Content="" Grid.Column="2" Style="{StaticResource HudDangerButton}" Click="RemoveWhitelist_Click"/>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Grid>
+
+            <!-- BOTTOM KEYCAP SHORTCUT & STATUS BAR -->
+            <Grid Grid.Row="1" Margin="4,12,4,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Style="{StaticResource KeycapBorder}">
+                        <TextBlock Text="1-4" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
+                    </Border>
+                    <TextBlock x:Name="KeyTabText" Text="" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+
+                    <Border Style="{StaticResource KeycapBorder}">
+                        <TextBlock Text="/" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
+                    </Border>
+                    <TextBlock x:Name="KeySearchText" Text="" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+
+                    <Border Style="{StaticResource KeycapBorder}">
+                        <TextBlock Text="P" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
+                    </Border>
+                    <TextBlock x:Name="KeyPauseText" Text="" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+
+                    <Border Style="{StaticResource KeycapBorder}">
+                        <TextBlock Text="Esc" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
+                    </Border>
+                    <TextBlock x:Name="KeyMinimizeText" Text="" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <TextBlock x:Name="StatusFooterText" Grid.Column="1" Text="" FontSize="11" Foreground="{StaticResource TextSlate}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="18,0,14,0"/>
+                <TextBlock x:Name="LastTickText" Grid.Column="2" Text="--:--:--" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center"/>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

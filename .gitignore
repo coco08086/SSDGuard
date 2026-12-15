@@ -1,0 +1,20 @@
+# .NET build artifacts
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.cache
+*.log
+.vs/
+.vscode/
+
+# Inno Setup build outputs & install logs
+Installer/Output/
+Installer/*.log
+
+# Local launcher batch helpers (optional)
+*.bak
+*.tmp
+Thumbs.db
+.DS_Store
