@@ -106,7 +106,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.3.1" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.4.0" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -155,6 +155,7 @@
                         <Button x:Name="ElevateButton" Content="↑ 切換管理員深度模式" Style="{StaticResource HudAccentButton}" Margin="0,0,0,6" Click="ElevateButton_Click"/>
                         <Button x:Name="PauseButton" Content="⏸  暫停監控" Style="{StaticResource HudRailAction}" Click="PauseButton_Click"/>
                         <Button x:Name="TestNotifyButton" Content="◈  測試桌面通知" Style="{StaticResource HudRailAction}" Click="TestNotificationButton_Click"/>
+                        <Button x:Name="CheckUpdateRailButton" Content="↻  檢查更新" Style="{StaticResource HudRailAction}" Click="CheckUpdateRail_Click"/>
                         <Button x:Name="ExitButton" Content="×  結束 SSDGuard" Style="{StaticResource HudRailAction}" Click="ExitButton_Click"/>
                     </StackPanel>
                 </Grid>
@@ -697,33 +698,57 @@
                             </ScrollViewer>
                         </Border>
 
-                        <!-- Right: Whitelist Manager -->
-                        <Border Grid.Column="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
+                        <!-- Right: Updates Card + Whitelist Manager -->
+                        <Grid Grid.Column="2">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="14"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
 
-                                <TextBlock x:Name="SecWhitelistText" Grid.Row="0" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="WhitelistHintText" Grid.Row="1" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            <!-- GitHub Updates Card -->
+                            <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
+                                <StackPanel>
+                                    <TextBlock x:Name="SecUpdatesText" Text="UPDATES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
+                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.4.0" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="CfgCheckUpdateStartupCheck" Content="" Margin="0,0,0,12"/>
+                                    <WrapPanel>
+                                        <Button x:Name="BtnCheckUpdateNow" Content="" Style="{StaticResource HudButton}" Margin="0,0,8,6" Click="CheckUpdateNow_Click"/>
+                                        <Button x:Name="BtnInstallUpdate" Content="" Style="{StaticResource HudAccentButton}" Visibility="Collapsed" Margin="0,0,8,6" Click="InstallUpdate_Click"/>
+                                        <Button x:Name="BtnOpenReleasePage" Content="" Style="{StaticResource HudButton}" Margin="0,0,0,6" Click="OpenReleasePage_Click"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
 
-                                <ListBox x:Name="WhitelistBox" Grid.Row="2" Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" Foreground="{StaticResource TextCream}" FontFamily="Consolas" FontSize="12.5" Padding="4" Margin="0,0,0,10" ScrollViewer.CanContentScroll="False" utils:SmoothScrollBehavior.IsEnabled="True"/>
+                            <!-- Whitelist Manager -->
+                            <Border Grid.Row="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
 
-                                <Grid Grid.Row="3">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="NewWhitelistBox" Grid.Column="0" Margin="0,0,6,0"/>
-                                    <Button x:Name="BtnAddWhitelist" Content="" Grid.Column="1" Style="{StaticResource HudAccentButton}" Margin="0,0,6,0" Click="AddWhitelist_Click"/>
-                                    <Button x:Name="BtnRemoveWhitelist" Content="" Grid.Column="2" Style="{StaticResource HudDangerButton}" Click="RemoveWhitelist_Click"/>
+                                    <TextBlock x:Name="SecWhitelistText" Grid.Row="0" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,6"/>
+                                    <TextBlock x:Name="WhitelistHintText" Grid.Row="1" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                                    <ListBox x:Name="WhitelistBox" Grid.Row="2" Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" Foreground="{StaticResource TextCream}" FontFamily="Consolas" FontSize="12.5" Padding="4" Margin="0,0,0,10" ScrollViewer.CanContentScroll="False" utils:SmoothScrollBehavior.IsEnabled="True"/>
+
+                                    <Grid Grid.Row="3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="NewWhitelistBox" Grid.Column="0" Margin="0,0,6,0"/>
+                                        <Button x:Name="BtnAddWhitelist" Content="" Grid.Column="1" Style="{StaticResource HudAccentButton}" Margin="0,0,6,0" Click="AddWhitelist_Click"/>
+                                        <Button x:Name="BtnRemoveWhitelist" Content="" Grid.Column="2" Style="{StaticResource HudDangerButton}" Click="RemoveWhitelist_Click"/>
+                                    </Grid>
                                 </Grid>
-                            </Grid>
-                        </Border>
+                            </Border>
+                        </Grid>
                     </Grid>
                 </Grid>
             </Grid>

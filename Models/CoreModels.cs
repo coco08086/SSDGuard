@@ -45,6 +45,7 @@ public class AppConfig
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
+    public bool CheckUpdatesOnStartup { get; set; } = true;
 
     // Appearance & Custom Background (akry.st atmospheric HUD style)
     public string Language { get; set; } = "zh-TW";

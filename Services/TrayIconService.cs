@@ -26,6 +26,7 @@ public sealed class TrayIconService : IDisposable
     private readonly ToolStripMenuItem _alertsMenuItem;
     private readonly ToolStripMenuItem _pauseMenuItem;
     private readonly ToolStripMenuItem _adminMenuItem;
+    private readonly ToolStripMenuItem _updateMenuItem;
     private readonly ToolStripMenuItem _exitMenuItem;
     private readonly bool _isAdmin;
 
@@ -36,6 +37,7 @@ public sealed class TrayIconService : IDisposable
     public event Action? OpenAlertsRequested;
     public event Action? TogglePauseRequested;
     public event Action? ElevateRequested;
+    public event Action? CheckUpdateRequested;
     public event Action? ExitRequested;
 
     public TrayIconService(bool isAdmin)
@@ -59,6 +61,9 @@ public sealed class TrayIconService : IDisposable
         _adminMenuItem = new ToolStripMenuItem { Enabled = !isAdmin };
         _adminMenuItem.Click += (_, _) => ElevateRequested?.Invoke();
 
+        _updateMenuItem = new ToolStripMenuItem();
+        _updateMenuItem.Click += (_, _) => CheckUpdateRequested?.Invoke();
+
         _exitMenuItem = new ToolStripMenuItem();
         _exitMenuItem.Click += (_, _) => ExitRequested?.Invoke();
 
@@ -67,6 +72,7 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_pauseMenuItem);
         menu.Items.Add(_adminMenuItem);
+        menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_exitMenuItem);
 
@@ -91,6 +97,7 @@ public sealed class TrayIconService : IDisposable
         _alertsMenuItem.Text = LocalizationService.T("TrayAlerts");
         _pauseMenuItem.Text = _lastPaused ? LocalizationService.T("TrayResume") : LocalizationService.T("TrayPause");
         _adminMenuItem.Text = _isAdmin ? LocalizationService.T("TrayAdminActive") : LocalizationService.T("TraySwitchAdmin");
+        _updateMenuItem.Text = LocalizationService.T("TrayCheckUpdate");
         _exitMenuItem.Text = LocalizationService.T("TrayExit");
     }
 

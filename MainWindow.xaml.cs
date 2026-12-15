@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -79,6 +80,8 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _isLoadingSettings;
     private bool _isUpdatingGridSelection;
+    private bool _isCheckingUpdate;
+    private UpdateCheckResult? _latestUpdateResult;
 
     public MainWindow(
         MonitorCoordinator coordinator,
@@ -106,6 +109,27 @@ public partial class MainWindow : Window
 
         _coordinator.SnapshotUpdated += OnSnapshotUpdated;
         _coordinator.AnomalyDetected += OnAnomalyDetected;
+
+        if (_coordinator.Config.CheckUpdatesOnStartup)
+        {
+            _ = StartupSilentUpdateCheckAsync();
+        }
+    }
+
+    private async Task StartupSilentUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            await Dispatcher.InvokeAsync(async () => await RunUpdateCheckAsync(userInitiated: false));
+        }
+        catch { }
+    }
+
+    public void OpenAndCheckForUpdates()
+    {
+        ShowAndActivate(3);
+        _ = RunUpdateCheckAsync(userInitiated: true);
     }
 
     private void InitLanguageSelectors()
@@ -143,6 +167,9 @@ public partial class MainWindow : Window
         ElevateButton.Content = LocalizationService.T("BtnElevate");
         PauseButton.Content = _coordinator.IsPaused ? LocalizationService.T("BtnResume") : LocalizationService.T("BtnPause");
         TestNotifyButton.Content = LocalizationService.T("BtnTestNotify");
+        CheckUpdateRailButton.Content = _latestUpdateResult?.HasUpdate == true
+            ? LocalizationService.T("BtnCheckUpdateNew")
+            : LocalizationService.T("BtnCheckUpdate");
         ExitButton.Content = LocalizationService.T("BtnExit");
 
         // KPI Labels
@@ -245,6 +272,15 @@ public partial class MainWindow : Window
         WhitelistHintText.Text = LocalizationService.T("WhitelistHint");
         BtnAddWhitelist.Content = LocalizationService.T("BtnAdd");
         BtnRemoveWhitelist.Content = LocalizationService.T("BtnRemove");
+
+        // Updates Card
+        SecUpdatesText.Text = LocalizationService.T("SecUpdates");
+        UpdateCurrentVerText.Text = LocalizationService.T("UpdateCurrentVer", UpdateService.GetCurrentVersionString());
+        CfgCheckUpdateStartupCheck.Content = LocalizationService.T("CheckUpdateOnStartup");
+        BtnCheckUpdateNow.Content = LocalizationService.T("BtnCheckNow");
+        BtnInstallUpdate.Content = LocalizationService.T("BtnInstallUpdate");
+        BtnOpenReleasePage.Content = LocalizationService.T("BtnOpenRelease");
+        RefreshUpdateStatusText();
 
         // Keycap Footer
         KeyTabText.Text = LocalizationService.T("KeyTab");
@@ -1015,6 +1051,7 @@ public partial class MainWindow : Window
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
             CfgAutoStartCheck.IsChecked = Win32ProcessApi.IsAutoStartEnabled();
+            CfgCheckUpdateStartupCheck.IsChecked = cfg.CheckUpdatesOnStartup;
 
             CfgUseBgCheck.IsChecked = cfg.UseBackgroundImage;
             CfgBlurSlider.Value = Math.Clamp(cfg.BackgroundBlurRadius, 0, 20);
@@ -1331,6 +1368,7 @@ public partial class MainWindow : Window
         cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
         cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;
         cfg.StartWithWindows = CfgAutoStartCheck.IsChecked == true;
+        cfg.CheckUpdatesOnStartup = CfgCheckUpdateStartupCheck.IsChecked == true;
         cfg.UseBackgroundImage = CfgUseBgCheck.IsChecked == true;
         cfg.BackgroundBlurRadius = Math.Round(CfgBlurSlider.Value, 1);
         cfg.BackgroundScrimOpacity = Math.Round(CfgScrimSlider.Value, 2);
@@ -1382,5 +1420,169 @@ public partial class MainWindow : Window
             RefreshWhitelistUi();
             SetFooterStatus(LocalizationService.T("StatusRemovedWhitelist", name));
         }
+    }
+
+    // --- Check for Updates Handlers ---
+
+    private void RefreshUpdateStatusText()
+    {
+        if (_latestUpdateResult == null)
+        {
+            UpdateStatusText.Text = LocalizationService.T("UpdateUpToDate", UpdateService.GetCurrentVersionString());
+            UpdateStatusText.Foreground = BrushTextReason;
+            BtnInstallUpdate.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!_latestUpdateResult.Success)
+        {
+            UpdateStatusText.Text = LocalizationService.T("UpdateFailed", _latestUpdateResult.ErrorMessage ?? "Network error");
+            UpdateStatusText.Foreground = BrushDotWarn;
+            BtnInstallUpdate.Visibility = Visibility.Collapsed;
+        }
+        else if (_latestUpdateResult.HasUpdate)
+        {
+            UpdateStatusText.Text = LocalizationService.T("UpdateAvailable", _latestUpdateResult.LatestVersion, _latestUpdateResult.CurrentVersion);
+            UpdateStatusText.Foreground = BrushTextSignal;
+            BtnInstallUpdate.Visibility = !string.IsNullOrWhiteSpace(_latestUpdateResult.InstallerDownloadUrl)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            CheckUpdateRailButton.Content = LocalizationService.T("BtnCheckUpdateNew");
+            CheckUpdateRailButton.Foreground = BrushTextSignal;
+        }
+        else
+        {
+            UpdateStatusText.Text = LocalizationService.T("UpdateUpToDate", _latestUpdateResult.CurrentVersion);
+            UpdateStatusText.Foreground = BrushMint;
+            BtnInstallUpdate.Visibility = Visibility.Collapsed;
+            CheckUpdateRailButton.Content = LocalizationService.T("BtnCheckUpdate");
+        }
+    }
+
+    private async Task RunUpdateCheckAsync(bool userInitiated)
+    {
+        if (_isCheckingUpdate) return;
+        _isCheckingUpdate = true;
+        BtnCheckUpdateNow.IsEnabled = false;
+        CheckUpdateRailButton.IsEnabled = false;
+
+        if (userInitiated)
+        {
+            UpdateStatusText.Text = LocalizationService.T("UpdateChecking");
+            UpdateStatusText.Foreground = BrushTextBody;
+            SetFooterStatus(LocalizationService.T("UpdateChecking"));
+        }
+
+        try
+        {
+            var result = await UpdateService.CheckForUpdatesAsync();
+            _latestUpdateResult = result;
+            RefreshUpdateStatusText();
+
+            if (!result.Success)
+            {
+                if (userInitiated)
+                    SetFooterStatus(LocalizationService.T("UpdateFailed", result.ErrorMessage ?? ""));
+                return;
+            }
+
+            if (result.HasUpdate)
+            {
+                string msg = LocalizationService.T("UpdateAvailable", result.LatestVersion, result.CurrentVersion);
+                SetFooterStatus(msg);
+
+                if (!userInitiated)
+                {
+                    if (_coordinator.Config.EnableNotifications)
+                    {
+                        _tray.ShowInfoNotification(
+                            LocalizationService.T("TrayUpdateTitle", result.LatestVersion),
+                            LocalizationService.T("TrayUpdateBody"));
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(result.InstallerDownloadUrl))
+                {
+                    var confirm = System.Windows.MessageBox.Show(
+                        LocalizationService.T("MsgUpdateReadyBody", result.LatestVersion, result.CurrentVersion),
+                        LocalizationService.T("MsgUpdateReadyTitle", result.LatestVersion),
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information);
+
+                    if (confirm == MessageBoxResult.Yes)
+                    {
+                        await DownloadAndInstallLatestAsync();
+                    }
+                }
+            }
+            else if (userInitiated)
+            {
+                SetFooterStatus(LocalizationService.T("UpdateUpToDate", result.CurrentVersion));
+            }
+        }
+        finally
+        {
+            _isCheckingUpdate = false;
+            BtnCheckUpdateNow.IsEnabled = true;
+            CheckUpdateRailButton.IsEnabled = true;
+        }
+    }
+
+    private async Task DownloadAndInstallLatestAsync()
+    {
+        if (_latestUpdateResult == null || !_latestUpdateResult.HasUpdate) return;
+
+        BtnInstallUpdate.IsEnabled = false;
+        BtnCheckUpdateNow.IsEnabled = false;
+
+        var progress = new Progress<int>(pct =>
+        {
+            string text = LocalizationService.T("BtnDownloadingUpdate", pct);
+            BtnInstallUpdate.Content = text;
+            SetFooterStatus(text);
+        });
+
+        var (ok, localPath, error) = await UpdateService.DownloadInstallerAsync(_latestUpdateResult, progress);
+        if (!ok || string.IsNullOrEmpty(localPath))
+        {
+            BtnInstallUpdate.Content = LocalizationService.T("BtnInstallUpdate");
+            BtnInstallUpdate.IsEnabled = true;
+            BtnCheckUpdateNow.IsEnabled = true;
+            SetFooterStatus(LocalizationService.T("UpdateFailed", error ?? "Download failed"));
+            return;
+        }
+
+        if (UpdateService.LaunchInstallerForUpgrade(localPath))
+        {
+            // Exit immediately so Inno Setup never hits locked DLLs during upgrade!
+            _allowClose = true;
+            _exitAppAction();
+        }
+        else
+        {
+            BtnInstallUpdate.Content = LocalizationService.T("BtnInstallUpdate");
+            BtnInstallUpdate.IsEnabled = true;
+            BtnCheckUpdateNow.IsEnabled = true;
+        }
+    }
+
+    private void CheckUpdateRail_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchSection(3);
+        _ = RunUpdateCheckAsync(userInitiated: true);
+    }
+
+    private void CheckUpdateNow_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RunUpdateCheckAsync(userInitiated: true);
+    }
+
+    private void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _ = DownloadAndInstallLatestAsync();
+    }
+
+    private void OpenReleasePage_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateService.OpenReleasesPage(_latestUpdateResult?.ReleaseUrl);
     }
 }

@@ -72,6 +72,7 @@ public partial class App : System.Windows.Application
         _tray.OpenAlertsRequested += () => Dispatcher.Invoke(() => _mainWindow.ShowAndActivate(1));
         _tray.TogglePauseRequested += () => Dispatcher.Invoke(() => _mainWindow.TogglePause());
         _tray.ElevateRequested += () => Dispatcher.Invoke(() => _mainWindow.RequestElevation());
+        _tray.CheckUpdateRequested += () => Dispatcher.Invoke(() => _mainWindow.OpenAndCheckForUpdates());
         _tray.ExitRequested += () => Dispatcher.Invoke(ExitApplication);
 
         _coordinator.Start();

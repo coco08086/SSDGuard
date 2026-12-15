@@ -216,6 +216,21 @@ public static class SelfTestRunner
             results.Add(("SmartWriteIntent", false, ex.Message));
         }
 
+        // 7. UpdateService semantic version comparison
+        try
+        {
+            bool newer = UpdateService.IsNewerVersion("v1.5.0", "1.4.0");
+            bool same = !UpdateService.IsNewerVersion("v1.4.0", "1.4.0");
+            bool older = !UpdateService.IsNewerVersion("v1.3.1", "1.4.0");
+            string cur = UpdateService.GetCurrentVersionString();
+            bool ok = newer && same && older && !string.IsNullOrWhiteSpace(cur);
+            results.Add(("UpdateService", ok, $"current=v{cur}, newerCheck={newer}, sameCheck={same}, olderCheck={older}"));
+        }
+        catch (Exception ex)
+        {
+            results.Add(("UpdateService", false, ex.Message));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;

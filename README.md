@@ -31,6 +31,8 @@
   - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, 60/120Hz smooth animated mouse-wheel scrolling, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
 - **6 Languages (Live Switching) / 六國語言即時切換**
   - `繁體中文 (台灣)` · `简体中文` · `English` · `日本語` · `한국어` · `Deutsch`
+- **Built-in GitHub Release Updater / 內建一鍵檢查與安裝更新**
+  - Checks GitHub Releases on demand (left rail, Settings, or Tray menu) and optionally on startup, with one-click installer download and seamless upgrade.
 - **Near-Zero Self SSD Wear / 工具自身絕不偷寫 SSD**
   - All sliding windows and file statistics stay in RAM; tiny JSON settings/history only flush on change, alert, or every 15 minutes when dirty.
 
@@ -38,7 +40,7 @@
 
 ## 📦 Installation / 安裝方式
 
-1. Download `SSDGuard-Setup-1.3.1.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
+1. Download `SSDGuard-Setup-1.4.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
 2. Run the installer — creates Start Menu shortcuts for both Standard Mode and **Admin Deep Mode (ETW)**.
 
 ---

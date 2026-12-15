@@ -93,6 +93,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  暫停監控",
             ["BtnResume"] = "▶  繼續監控",
             ["BtnTestNotify"] = "◈  測試桌面通知",
+            ["BtnCheckUpdate"] = "↻  檢查更新",
+            ["BtnCheckUpdateNew"] = "●  有新版本可用！",
             ["BtnExit"] = "×  結束 SSDGuard",
 
             ["KpiSpeed"] = "即時寫速",
@@ -290,7 +292,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "AI 外掛 / 工作區紀錄",
             ["IntentReason_AiWorkspaceOrPlugin"] = "AI 編輯器、外掛、MCP 工具或語意索引寫入狀態與紀錄檔。",
             ["IntentLabel_VirtualDiskOrContainer"] = "虛擬硬碟 / 容器寫入",
-            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 虛擬機內部磁碟寫入反映於 .vhdx 映像檔。"
+            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 虛擬機內部磁碟寫入反映於 .vhdx 映像檔。",
+            ["SecUpdates"] = "UPDATES · 版本與自動更新 (GitHub Releases)",
+            ["CheckUpdateOnStartup"] = "啟動時自動檢查是否有新版本",
+            ["UpdateCurrentVer"] = "目前版本：v{0}",
+            ["UpdateChecking"] = "正在連線 GitHub 檢查最新版本...",
+            ["UpdateUpToDate"] = "已是最新版本（v{0}）",
+            ["UpdateAvailable"] = "發現新版本 v{0}！（目前為 v{1}）",
+            ["UpdateFailed"] = "檢查更新失敗：{0}",
+            ["BtnCheckNow"] = "立即檢查更新",
+            ["BtnInstallUpdate"] = "一鍵下載並安裝更新",
+            ["BtnDownloadingUpdate"] = "下載中... {0}%",
+            ["BtnOpenRelease"] = "開啟 GitHub 頁面",
+            ["TrayCheckUpdate"] = "檢查更新",
+            ["TrayUpdateTitle"] = "SSDGuard 發現新版本 v{0}",
+            ["TrayUpdateBody"] = "點擊開啟設定頁即可一鍵下載並安裝最新版！",
+            ["MsgUpdateReadyTitle"] = "發現新版本 v{0}",
+            ["MsgUpdateReadyBody"] = "發現 SSDGuard 新版本 v{0}（目前為 v{1}）。\n\n是否立即下載安裝檔並自動關閉主程式進行無縫升級？"
         },
 
         ["zh-CN"] = new()
@@ -310,6 +328,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  暂停监控",
             ["BtnResume"] = "▶  继续监控",
             ["BtnTestNotify"] = "◈  测试桌面通知",
+            ["BtnCheckUpdate"] = "↻  检查更新",
+            ["BtnCheckUpdateNew"] = "●  发现新版本！",
             ["BtnExit"] = "×  退出 SSDGuard",
 
             ["KpiSpeed"] = "实时写速",
@@ -507,7 +527,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "AI 插件 / 工作区记录",
             ["IntentReason_AiWorkspaceOrPlugin"] = "AI 编辑器、插件、MCP 工具或语义索引写入状态与日志。",
             ["IntentLabel_VirtualDiskOrContainer"] = "虚拟磁盘 / 容器写入",
-            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 虚拟机内部写入汇总到 .vhdx 镜像文件。"
+            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 虚拟机内部写入汇总到 .vhdx 镜像文件。",
+            ["SecUpdates"] = "UPDATES · 版本与自动更新 (GitHub Releases)",
+            ["CheckUpdateOnStartup"] = "启动时自动检查是否有新版本",
+            ["UpdateCurrentVer"] = "当前版本：v{0}",
+            ["UpdateChecking"] = "正在连接 GitHub 检查最新版本...",
+            ["UpdateUpToDate"] = "已是最新版本（v{0}）",
+            ["UpdateAvailable"] = "发现新版本 v{0}！（当前为 v{1}）",
+            ["UpdateFailed"] = "检查更新失败：{0}",
+            ["BtnCheckNow"] = "立即检查更新",
+            ["BtnInstallUpdate"] = "一键下载并安装更新",
+            ["BtnDownloadingUpdate"] = "下载中... {0}%",
+            ["BtnOpenRelease"] = "打开 GitHub 页面",
+            ["TrayCheckUpdate"] = "检查更新",
+            ["TrayUpdateTitle"] = "SSDGuard 发现新版本 v{0}",
+            ["TrayUpdateBody"] = "点击打开设置页即可一键下载并安装最新版！",
+            ["MsgUpdateReadyTitle"] = "发现新版本 v{0}",
+            ["MsgUpdateReadyBody"] = "发现 SSDGuard 新版本 v{0}（当前为 v{1}）。\n\n是否立即下载安装程序并自动退出以完成无缝升级？"
         },
 
         ["en"] = new()
@@ -527,6 +563,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  Pause Monitor",
             ["BtnResume"] = "▶  Resume Monitor",
             ["BtnTestNotify"] = "◈  Test Notification",
+            ["BtnCheckUpdate"] = "↻  Check Updates",
+            ["BtnCheckUpdateNew"] = "●  Update Available!",
             ["BtnExit"] = "×  Exit SSDGuard",
 
             ["KpiSpeed"] = "WRITE SPEED",
@@ -724,7 +762,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "AI Plugin / Workspace Data",
             ["IntentReason_AiWorkspaceOrPlugin"] = "AI editor, extension, MCP server, or workspace indexer writing logs/state.",
             ["IntentLabel_VirtualDiskOrContainer"] = "VM / Container Disk (.vhdx)",
-            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / VM internal writes consolidated into a virtual disk image."
+            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / VM internal writes consolidated into a virtual disk image.",
+            ["SecUpdates"] = "UPDATES · VERSION & GITHUB RELEASES",
+            ["CheckUpdateOnStartup"] = "Automatically check for updates on startup",
+            ["UpdateCurrentVer"] = "Current version: v{0}",
+            ["UpdateChecking"] = "Checking GitHub Releases for updates...",
+            ["UpdateUpToDate"] = "You are up to date (v{0})",
+            ["UpdateAvailable"] = "New version v{0} available! (current: v{1})",
+            ["UpdateFailed"] = "Update check failed: {0}",
+            ["BtnCheckNow"] = "Check Now",
+            ["BtnInstallUpdate"] = "Download & Install Update",
+            ["BtnDownloadingUpdate"] = "Downloading... {0}%",
+            ["BtnOpenRelease"] = "Open GitHub Releases",
+            ["TrayCheckUpdate"] = "Check for Updates",
+            ["TrayUpdateTitle"] = "SSDGuard v{0} Available",
+            ["TrayUpdateBody"] = "Click to open Settings and install the latest version in one click.",
+            ["MsgUpdateReadyTitle"] = "New Version v{0} Available",
+            ["MsgUpdateReadyBody"] = "SSDGuard v{0} is available (currently v{1}).\n\nDownload the installer and close SSDGuard to upgrade seamlessly now?"
         },
 
         ["ja"] = new()
@@ -744,6 +798,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  監視を一時停止",
             ["BtnResume"] = "▶  監視を再開",
             ["BtnTestNotify"] = "◈  通知テスト",
+            ["BtnCheckUpdate"] = "↻  アップデート確認",
+            ["BtnCheckUpdateNew"] = "●  新バージョンあり！",
             ["BtnExit"] = "×  SSDGuard を終了",
 
             ["KpiSpeed"] = "現在書込速度",
@@ -941,7 +997,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "AI 拡張 / ワークスペース",
             ["IntentReason_AiWorkspaceOrPlugin"] = "AI エディタ・拡張機能・MCP・インデックスのログや状態保存。",
             ["IntentLabel_VirtualDiskOrContainer"] = "仮想ディスク / コンテナ",
-            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 仮想マシン内部の書き込み（.vhdx）。"
+            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / 仮想マシン内部の書き込み（.vhdx）。",
+            ["SecUpdates"] = "UPDATES · バージョンと更新 (GitHub Releases)",
+            ["CheckUpdateOnStartup"] = "起動時に自動でアップデートを確認する",
+            ["UpdateCurrentVer"] = "現在のバージョン：v{0}",
+            ["UpdateChecking"] = "GitHub Releases で最新版を確認中...",
+            ["UpdateUpToDate"] = "最新バージョンです（v{0}）",
+            ["UpdateAvailable"] = "新バージョン v{0} が利用可能です！（現在：v{1}）",
+            ["UpdateFailed"] = "更新の確認に失敗しました：{0}",
+            ["BtnCheckNow"] = "今すぐ確認",
+            ["BtnInstallUpdate"] = "ダウンロードして更新",
+            ["BtnDownloadingUpdate"] = "ダウンロード中... {0}%",
+            ["BtnOpenRelease"] = "GitHub を開く",
+            ["TrayCheckUpdate"] = "アップデートを確認",
+            ["TrayUpdateTitle"] = "SSDGuard v{0} が利用可能",
+            ["TrayUpdateBody"] = "クリックして設定画面からワンクリックで更新できます。",
+            ["MsgUpdateReadyTitle"] = "新バージョン v{0} が見つかりました",
+            ["MsgUpdateReadyBody"] = "SSDGuard v{0} が公開されています（現在 v{1}）。\n\nインストーラーをダウンロードし、自動で終了してアップグレードしますか？"
         },
 
         ["ko"] = new()
@@ -961,6 +1033,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  감시 일시중지",
             ["BtnResume"] = "▶  감시 재개",
             ["BtnTestNotify"] = "◈  알림 테스트",
+            ["BtnCheckUpdate"] = "↻  업데이트 확인",
+            ["BtnCheckUpdateNew"] = "●  새 버전 있음!",
             ["BtnExit"] = "×  SSDGuard 종료",
 
             ["KpiSpeed"] = "실시간 쓰기 속도",
@@ -1158,7 +1232,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "AI 플러그인 / 워크스페이스",
             ["IntentReason_AiWorkspaceOrPlugin"] = "AI 에디터, 확장 프로그램, MCP 또는 인덱서 상태/로그 기록.",
             ["IntentLabel_VirtualDiskOrContainer"] = "가상 디스크 / 컨테이너",
-            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / VM 내부 쓰기가 .vhdx 이미지에 반영됨."
+            ["IntentReason_VirtualDiskOrContainer"] = "WSL2 / Docker / VM 내부 쓰기가 .vhdx 이미지에 반영됨.",
+            ["SecUpdates"] = "UPDATES · 버전 및 자동 업데이트 (GitHub Releases)",
+            ["CheckUpdateOnStartup"] = "시작 시 자동으로 업데이트 확인",
+            ["UpdateCurrentVer"] = "현재 버전: v{0}",
+            ["UpdateChecking"] = "GitHub에서 최신 버전을 확인하는 중...",
+            ["UpdateUpToDate"] = "최신 버전입니다 (v{0})",
+            ["UpdateAvailable"] = "새 버전 v{0} 사용 가능! (현재: v{1})",
+            ["UpdateFailed"] = "업데이트 확인 실패: {0}",
+            ["BtnCheckNow"] = "지금 확인",
+            ["BtnInstallUpdate"] = "원클릭 다운로드 및 설치",
+            ["BtnDownloadingUpdate"] = "다운로드 중... {0}%",
+            ["BtnOpenRelease"] = "GitHub 릴리스 열기",
+            ["TrayCheckUpdate"] = "업데이트 확인",
+            ["TrayUpdateTitle"] = "SSDGuard v{0} 업데이트 가능",
+            ["TrayUpdateBody"] = "클릭하여 설정에서 원클릭으로 최신 버전을 설치하세요.",
+            ["MsgUpdateReadyTitle"] = "새 버전 v{0} 발견",
+            ["MsgUpdateReadyBody"] = "SSDGuard v{0} 버전이 출시되었습니다 (현재 v{1}).\n\n설치 파일을 다운로드하고 자동으로 종료한 뒤 업그레이드할까요?"
         },
 
         ["de"] = new()
@@ -1178,6 +1268,8 @@ public static class LocalizationService
             ["BtnPause"] = "⏸  Überwachung pausieren",
             ["BtnResume"] = "▶  Fortsetzen",
             ["BtnTestNotify"] = "◈  Test-Benachrichtigung",
+            ["BtnCheckUpdate"] = "↻  Nach Updates suchen",
+            ["BtnCheckUpdateNew"] = "●  Update verfügbar!",
             ["BtnExit"] = "×  SSDGuard beenden",
 
             ["KpiSpeed"] = "SCHREIBRATE",
@@ -1375,7 +1467,23 @@ public static class LocalizationService
             ["IntentLabel_AiWorkspaceOrPlugin"] = "KI-Plugin / Workspace",
             ["IntentReason_AiWorkspaceOrPlugin"] = "KI-Editor, Erweiterung, MCP-Server oder Indexer schreibt Status/Logs.",
             ["IntentLabel_VirtualDiskOrContainer"] = "VM / Container (.vhdx)",
-            ["IntentReason_VirtualDiskOrContainer"] = "Interne Schreibvorgänge aus WSL2 / Docker / VM."
+            ["IntentReason_VirtualDiskOrContainer"] = "Interne Schreibvorgänge aus WSL2 / Docker / VM.",
+            ["SecUpdates"] = "UPDATES · VERSION & GITHUB RELEASES",
+            ["CheckUpdateOnStartup"] = "Beim Start automatisch nach Updates suchen",
+            ["UpdateCurrentVer"] = "Aktuelle Version: v{0}",
+            ["UpdateChecking"] = "Suche auf GitHub nach Updates...",
+            ["UpdateUpToDate"] = "Auf dem neuesten Stand (v{0})",
+            ["UpdateAvailable"] = "Neue Version v{0} verfügbar! (aktuell: v{1})",
+            ["UpdateFailed"] = "Update-Prüfung fehlgeschlagen: {0}",
+            ["BtnCheckNow"] = "Jetzt prüfen",
+            ["BtnInstallUpdate"] = "Herunterladen & installieren",
+            ["BtnDownloadingUpdate"] = "Lade herunter... {0}%",
+            ["BtnOpenRelease"] = "GitHub-Seite öffnen",
+            ["TrayCheckUpdate"] = "Nach Updates suchen",
+            ["TrayUpdateTitle"] = "SSDGuard v{0} verfügbar",
+            ["TrayUpdateBody"] = "Klicken zum Öffnen der Einstellungen und 1-Klick-Update.",
+            ["MsgUpdateReadyTitle"] = "Neue Version v{0} verfügbar",
+            ["MsgUpdateReadyBody"] = "SSDGuard v{0} ist verfügbar (aktuell v{1}).\n\nInstaller jetzt herunterladen und SSDGuard für das Upgrade schließen?"
         }
     };
 }
