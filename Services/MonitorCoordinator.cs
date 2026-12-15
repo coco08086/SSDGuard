@@ -40,6 +40,7 @@ public sealed class MonitorCoordinator : IDisposable
 
     private readonly object _stateLock = new();
     private readonly Dictionary<string, ProcessWriteTracker> _trackers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, string> _pidPathCache = new();
     private readonly Queue<double> _speedHistoryMBps = new();
 
     private CancellationTokenSource? _cts;
@@ -506,9 +507,10 @@ public sealed class MonitorCoordinator : IDisposable
         _historyDirty = true;
     }
 
-    private static Dictionary<string, (int Pid, string Path, List<int> AllPids)> CaptureRunningProcessMap()
+    private Dictionary<string, (int Pid, string Path, List<int> AllPids)> CaptureRunningProcessMap()
     {
         var map = new Dictionary<string, (int Pid, string Path, List<int> AllPids)>(StringComparer.OrdinalIgnoreCase);
+        var alivePids = new HashSet<int>();
         try
         {
             foreach (var proc in Process.GetProcesses())
@@ -517,9 +519,14 @@ public sealed class MonitorCoordinator : IDisposable
                 {
                     string name = proc.ProcessName;
                     int pid = proc.Id;
+                    alivePids.Add(pid);
                     if (!map.TryGetValue(name, out var entry))
                     {
-                        string path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
+                        if (!_pidPathCache.TryGetValue(pid, out string? path))
+                        {
+                            path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
+                            _pidPathCache[pid] = path;
+                        }
                         entry = (pid, path, new List<int> { pid });
                         map[name] = entry;
                     }
@@ -533,6 +540,13 @@ public sealed class MonitorCoordinator : IDisposable
                 {
                     proc.Dispose();
                 }
+            }
+
+            // Prune exited PIDs from cache periodically
+            if (_pidPathCache.Count > alivePids.Count + 64)
+            {
+                var dead = _pidPathCache.Keys.Where(id => !alivePids.Contains(id)).ToList();
+                foreach (int id in dead) _pidPathCache.Remove(id);
             }
         }
         catch { }

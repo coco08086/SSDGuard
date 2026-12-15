@@ -38,7 +38,7 @@
 
 ## 📦 Installation / 安裝方式
 
-1. Download `SSDGuard-Setup-1.3.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
+1. Download `SSDGuard-Setup-1.3.1.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
 2. Run the installer — creates Start Menu shortcuts for both Standard Mode and **Admin Deep Mode (ETW)**.
 
 ---

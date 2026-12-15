@@ -43,6 +43,8 @@ public static class SmoothScrollBehavior
     private static readonly Dictionary<ScrollViewer, ScrollAnimator> ActiveAnimators = new();
     private static bool _renderingHooked;
 
+    public static bool IsAnyScrolling => _renderingHooked;
+
     private static void OnIsEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not UIElement element) return;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SSDGuard.Models;
 using SSDGuard.Native;
 using SSDGuard.Services;
@@ -18,47 +20,65 @@ namespace SSDGuard;
 
 public class AlertListItemView
 {
+    private static readonly SolidColorBrush BrushCrit = Freeze(System.Windows.Media.Color.FromRgb(242, 63, 67));
+    private static readonly SolidColorBrush BrushWarn = Freeze(System.Windows.Media.Color.FromRgb(240, 178, 50));
+    private static SolidColorBrush Freeze(System.Windows.Media.Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
     public AnomalyAlert Alert { get; init; } = new();
     public string HeaderLine => $"{(Alert.Severity == AlertSeverity.Critical ? "●" : "▲")} {Alert.ProcessName} — {FormatHelper.FormatAnomalyType(Alert.AnomalyType)}";
     public string TimeText => Alert.Timestamp.ToString("MM/dd HH:mm:ss");
     public string TriggerReason => Alert.TriggerReason;
     public string CategoryText => $"{Alert.Diagnosis.Category} · {Alert.CurrentSpeedMBps:0.0} MB/s";
-    public System.Windows.Media.Brush AccentBrush => Alert.Severity == AlertSeverity.Critical
-        ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
-        : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50));
-}
-
-public class LeaderboardRowView
-{
-    public int Rank { get; init; }
-    public string ProcessName { get; init; } = string.Empty;
-    public long VolumeBytes { get; init; }
-    public string VolumeDisplay => FormatHelper.FormatBytes(VolumeBytes);
-    public double SharePercent { get; init; }
-    public string SharePercentDisplay => $"{SharePercent:0.0}%";
-    public double BarWidth => Math.Max(4, Math.Min(195, SharePercent * 1.95));
-    public System.Windows.Media.Brush BarBrush => SharePercent >= 40
-        ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
-        : SharePercent >= 15
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50))
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193));
-    public int AnomalyCount { get; init; }
-    public string PathHint { get; init; } = string.Empty;
+    public System.Windows.Media.Brush AccentBrush => Alert.Severity == AlertSeverity.Critical ? BrushCrit : BrushWarn;
 }
 
 public partial class MainWindow : Window
 {
+    private static readonly SolidColorBrush BrushDotIdle = FreezeBrush(128, 132, 142);
+    private static readonly SolidColorBrush BrushDotOk = FreezeBrush(35, 165, 90);
+    private static readonly SolidColorBrush BrushDotWarn = FreezeBrush(240, 178, 50);
+    private static readonly SolidColorBrush BrushDotCrit = FreezeBrush(242, 63, 67);
+    private static readonly SolidColorBrush BrushTextSignal = FreezeBrush(237, 247, 206);
+    private static readonly SolidColorBrush BrushTextBody = FreezeBrush(196, 209, 215);
+    private static readonly SolidColorBrush BrushTextDim = FreezeBrush(127, 151, 161);
+    private static readonly SolidColorBrush BrushTextReason = FreezeBrush(143, 169, 178);
+    private static readonly SolidColorBrush BrushTextPath = FreezeBrush(230, 236, 238);
+    private static readonly SolidColorBrush BrushMint = FreezeBrush(185, 217, 193);
+    private static readonly SolidColorBrush BrushFileCardBg = FreezeBrushArgb(80, 7, 19, 24);
+    private static readonly System.Windows.Media.FontFamily MonoFont = new("Consolas");
+
+    private static SolidColorBrush FreezeBrush(byte r, byte g, byte b)
+    {
+        var br = new SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        br.Freeze();
+        return br;
+    }
+
+    private static SolidColorBrush FreezeBrushArgb(byte a, byte r, byte g, byte b)
+    {
+        var br = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+        br.Freeze();
+        return br;
+    }
+
     private readonly MonitorCoordinator _coordinator;
     private readonly StorageService _storage;
     private readonly TrayIconService _tray;
     private readonly Action _exitAppAction;
 
+    // Persistent ObservableCollections bound ONCE to DataGrids (zero visual-tree rebuild stutter!)
+    private readonly ObservableCollection<ProcessRowModel> _processRows = new();
+    private readonly ObservableCollection<LeaderboardRowModel> _leaderboardRows = new();
+
     private MonitorTickSnapshot? _latestSnapshot;
     private string? _selectedProcessKey;
+    private string? _lastInspectorDiagSig;
+    private string? _lastInspectorFilesSig;
     private AnomalyAlert? _selectedAlert;
     private int _currentSectionIndex;
     private bool _allowClose;
     private bool _isLoadingSettings;
+    private bool _isUpdatingGridSelection;
 
     public MainWindow(
         MonitorCoordinator coordinator,
@@ -72,6 +92,10 @@ public partial class MainWindow : Window
         _storage = storage;
         _tray = tray;
         _exitAppAction = exitAppAction;
+
+        // Bind ObservableCollections once for smooth, zero-stutter in-place updates
+        ProcessGrid.ItemsSource = _processRows;
+        LeaderboardGrid.ItemsSource = _leaderboardRows;
 
         InitLanguageSelectors();
         LoadSettingsIntoUi();
@@ -229,6 +253,10 @@ public partial class MainWindow : Window
         KeyMinimizeText.Text = LocalizationService.T("KeyMinimize");
         StatusFooterText.Text = LocalizationService.T("FooterDefault");
 
+        // Force inspector re-render on language change
+        _lastInspectorDiagSig = null;
+        _lastInspectorFilesSig = null;
+
         // Refresh Tray & live views
         _tray.RefreshLanguage();
         UpdateBackgroundPathLabel();
@@ -236,9 +264,15 @@ public partial class MainWindow : Window
         if (_latestSnapshot != null)
         {
             UpdateHeaderAndKpis(_latestSnapshot);
-            RefreshProcessGrid(_latestSnapshot);
-            RefreshLeaderboard(_latestSnapshot);
-            UpdateSelectedInspector(_latestSnapshot);
+            if (_currentSectionIndex == 0)
+            {
+                RefreshProcessGrid(_latestSnapshot);
+                UpdateSelectedInspector(_latestSnapshot);
+            }
+            else if (_currentSectionIndex == 2)
+            {
+                RefreshLeaderboard(_latestSnapshot);
+            }
         }
         else
         {
@@ -308,6 +342,19 @@ public partial class MainWindow : Window
         NavSettings.IsChecked = index == 3;
 
         UpdateSectionTitle(index);
+
+        if (_latestSnapshot != null)
+        {
+            if (index == 0)
+            {
+                RefreshProcessGrid(_latestSnapshot);
+                UpdateSelectedInspector(_latestSnapshot);
+            }
+            else if (index == 2)
+            {
+                RefreshLeaderboard(_latestSnapshot);
+            }
+        }
     }
 
     private void UpdateSectionTitle(int index)
@@ -491,14 +538,10 @@ public partial class MainWindow : Window
 
     private void OnSnapshotUpdated(MonitorTickSnapshot snapshot)
     {
-        Dispatcher.BeginInvoke(() =>
+        // Use DispatcherPriority.Background so user mouse input & 120Hz smooth scrolling ALWAYS stay silky smooth!
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _latestSnapshot = snapshot;
-            UpdateHeaderAndKpis(snapshot);
-            UpdateSparkline(snapshot.SpeedHistoryMBps);
-            RefreshProcessGrid(snapshot);
-            RefreshLeaderboard(snapshot);
-            UpdateSelectedInspector(snapshot);
 
             var worst = snapshot.Processes.Any(p => p.Status == AlertSeverity.Critical && !p.IsWhitelisted && !p.IsSnoozed)
                 ? AlertSeverity.Critical
@@ -507,7 +550,28 @@ public partial class MainWindow : Window
                     : AlertSeverity.Info;
 
             _tray.UpdateStatus(snapshot.TotalWriteBytesPerSec, snapshot.TodayTotalBytes, worst, snapshot.IsPaused);
+
+            // Skip all WPF layout/rendering work when minimized to tray!
+            if (!IsVisible || WindowState == WindowState.Minimized)
+                return;
+
+            UpdateHeaderAndKpis(snapshot);
+            UpdateSparkline(snapshot.SpeedHistoryMBps);
             LastTickText.Text = DateTime.Now.ToString("HH:mm:ss");
+
+            // Defer list churn while user is actively mouse-wheel smooth scrolling
+            if (SmoothScrollBehavior.IsAnyScrolling)
+                return;
+
+            if (_currentSectionIndex == 0)
+            {
+                RefreshProcessGrid(snapshot);
+                UpdateSelectedInspector(snapshot);
+            }
+            else if (_currentSectionIndex == 2)
+            {
+                RefreshLeaderboard(snapshot);
+            }
         });
     }
 
@@ -529,11 +593,7 @@ public partial class MainWindow : Window
     {
         bool isEtw = snap.Mode == MonitoringMode.AdminEtw;
         ModeBadgeText.Text = isEtw ? LocalizationService.T("ModeAdminEtw") : LocalizationService.T("ModeStandard");
-        ModeStatusDot.Fill = snap.IsPaused
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(128, 132, 142))
-            : isEtw
-                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(35, 165, 90))
-                : new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 178, 50));
+        ModeStatusDot.Fill = snap.IsPaused ? BrushDotIdle : isEtw ? BrushDotOk : BrushDotWarn;
 
         ModeSubText.Text = isEtw ? LocalizationService.T("ModeNoteEtw") : LocalizationService.T("ModeNoteStd");
         ElevateButton.Visibility = Win32ProcessApi.IsRunningAsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
@@ -543,9 +603,7 @@ public partial class MainWindow : Window
         KpiHourText.Text = FormatHelper.FormatBytes(snap.Last1HourTotalBytes);
         KpiTodayText.Text = FormatHelper.FormatBytes(snap.TodayTotalBytes);
         KpiAlertsText.Text = LocalizationService.T("KpiAlertsCount", snap.TodayAnomalyCount);
-        KpiAlertsText.Foreground = snap.TodayAnomalyCount > 0
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(242, 63, 67))
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(35, 165, 90));
+        KpiAlertsText.Foreground = snap.TodayAnomalyCount > 0 ? BrushDotCrit : BrushDotOk;
 
         NavAlertBadge.Visibility = snap.TodayAnomalyCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         NavAlertBadgeText.Text = snap.TodayAnomalyCount.ToString();
@@ -606,16 +664,68 @@ public partial class MainWindow : Window
             _ => filtered.OrderByDescending(p => p.WriteBytesPerSec).ThenByDescending(p => p.Last1MinBytes).ThenByDescending(p => p.TodayTotalBytes)
         };
 
-        var list = filtered.Take(150).ToList();
-        ProcessGrid.ItemsSource = list;
+        var target = filtered.Take(80).ToList();
 
-        if (!string.IsNullOrEmpty(_selectedProcessKey))
+        _isUpdatingGridSelection = true;
+        try
         {
-            var match = list.FirstOrDefault(p => p.ProcessKey.Equals(_selectedProcessKey, StringComparison.OrdinalIgnoreCase));
-            if (match != null)
+            // Fast in-place sync of ObservableCollection<ProcessRowModel>: zero row destruction!
+            for (int i = 0; i < target.Count; i++)
             {
-                ProcessGrid.SelectedItem = match;
+                var snapItem = target[i];
+                if (i < _processRows.Count)
+                {
+                    if (_processRows[i].ProcessKey.Equals(snapItem.ProcessKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _processRows[i].UpdateFrom(snapItem);
+                    }
+                    else
+                    {
+                        // Check if it already exists further down and Move it instead of creating a new visual row
+                        int existingIdx = -1;
+                        for (int j = i + 1; j < _processRows.Count; j++)
+                        {
+                            if (_processRows[j].ProcessKey.Equals(snapItem.ProcessKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                existingIdx = j;
+                                break;
+                            }
+                        }
+
+                        if (existingIdx >= 0)
+                        {
+                            _processRows.Move(existingIdx, i);
+                            _processRows[i].UpdateFrom(snapItem);
+                        }
+                        else
+                        {
+                            _processRows.Insert(i, new ProcessRowModel(snapItem));
+                        }
+                    }
+                }
+                else
+                {
+                    _processRows.Add(new ProcessRowModel(snapItem));
+                }
             }
+
+            while (_processRows.Count > target.Count)
+            {
+                _processRows.RemoveAt(_processRows.Count - 1);
+            }
+
+            if (!string.IsNullOrEmpty(_selectedProcessKey))
+            {
+                var match = _processRows.FirstOrDefault(r => r.ProcessKey.Equals(_selectedProcessKey, StringComparison.OrdinalIgnoreCase));
+                if (match != null && !ReferenceEquals(ProcessGrid.SelectedItem, match))
+                {
+                    ProcessGrid.SelectedItem = match;
+                }
+            }
+        }
+        finally
+        {
+            _isUpdatingGridSelection = false;
         }
     }
 
@@ -635,19 +745,29 @@ public partial class MainWindow : Window
 
         long grandTotal = Math.Max(1, ranked.Sum(x => x.Vol));
 
-        var rows = ranked.Select((x, idx) => new LeaderboardRowView
+        for (int i = 0; i < ranked.Count; i++)
         {
-            Rank = idx + 1,
-            ProcessName = x.Proc.ProcessName,
-            VolumeBytes = x.Vol,
-            SharePercent = (x.Vol * 100.0) / grandTotal,
-            AnomalyCount = x.Proc.AnomalyCountToday,
-            PathHint = !string.IsNullOrEmpty(x.Proc.TopFilePath)
+            var x = ranked[i];
+            string pathHint = !string.IsNullOrEmpty(x.Proc.TopFilePath)
                 ? x.Proc.TopFilePath
-                : (!string.IsNullOrEmpty(x.Proc.ExecutablePath) ? x.Proc.ExecutablePath : LocalizationService.T("UnknownPath"))
-        }).ToList();
+                : (!string.IsNullOrEmpty(x.Proc.ExecutablePath) ? x.Proc.ExecutablePath : LocalizationService.T("UnknownPath"));
 
-        LeaderboardGrid.ItemsSource = rows;
+            if (i < _leaderboardRows.Count)
+            {
+                _leaderboardRows[i].Update(i + 1, x.Proc.ProcessName, x.Vol, (x.Vol * 100.0) / grandTotal, x.Proc.AnomalyCountToday, pathHint);
+            }
+            else
+            {
+                var row = new LeaderboardRowModel();
+                row.Update(i + 1, x.Proc.ProcessName, x.Vol, (x.Vol * 100.0) / grandTotal, x.Proc.AnomalyCountToday, pathHint);
+                _leaderboardRows.Add(row);
+            }
+        }
+
+        while (_leaderboardRows.Count > ranked.Count)
+        {
+            _leaderboardRows.RemoveAt(_leaderboardRows.Count - 1);
+        }
     }
 
     private void UpdateSelectedInspector(MonitorTickSnapshot snap)
@@ -676,40 +796,52 @@ public partial class MainWindow : Window
         InspKillBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspOpenTargetBtn.IsEnabled = proc.TopFiles.Count > 0;
 
-        var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
-        InspDiagCategory.Text = diag.Category.ToUpperInvariant();
-        InspDiagTitle.Text = diag.Title;
-        InspDiagSummary.Text = diag.RootCauseSummary;
+        // Only rebuild diagnosis / countermeasures controls when process, language, or top-file list actually changed!
+        string filesSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{_coordinator.ActiveMode}|{string.Join(";", proc.TopFiles.Select(f => $"{f.FilePath}:{f.TotalBytes}"))}";
+        string diagSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
 
-        InspSignalsPanel.Children.Clear();
-        foreach (var sig in diag.PathSignals)
+        if (!string.Equals(diagSig, _lastInspectorDiagSig, StringComparison.Ordinal))
         {
-            InspSignalsPanel.Children.Add(new TextBlock
+            _lastInspectorDiagSig = diagSig;
+            var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
+            InspDiagCategory.Text = diag.Category.ToUpperInvariant();
+            InspDiagTitle.Text = diag.Title;
+            InspDiagSummary.Text = diag.RootCauseSummary;
+
+            InspSignalsPanel.Children.Clear();
+            foreach (var sig in diag.PathSignals)
             {
-                Text = sig,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(237, 247, 206)),
-                FontSize = 11.6,
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 4, 0, 0)
-            });
+                InspSignalsPanel.Children.Add(new TextBlock
+                {
+                    Text = sig,
+                    Foreground = BrushTextSignal,
+                    FontSize = 11.6,
+                    FontWeight = FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 4, 0, 0)
+                });
+            }
+
+            InspCountermeasuresPanel.Children.Clear();
+            for (int i = 0; i < diag.Countermeasures.Count; i++)
+            {
+                InspCountermeasuresPanel.Children.Add(new TextBlock
+                {
+                    Text = $"{i + 1}. {diag.Countermeasures[i]}",
+                    Foreground = BrushTextBody,
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 19.5,
+                    Margin = new Thickness(0, 0, 0, 6)
+                });
+            }
         }
 
-        InspCountermeasuresPanel.Children.Clear();
-        for (int i = 0; i < diag.Countermeasures.Count; i++)
+        if (!string.Equals(filesSig, _lastInspectorFilesSig, StringComparison.Ordinal))
         {
-            InspCountermeasuresPanel.Children.Add(new TextBlock
-            {
-                Text = $"{i + 1}. {diag.Countermeasures[i]}",
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 209, 215)),
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 19.5,
-                Margin = new Thickness(0, 0, 0, 6)
-            });
+            _lastInspectorFilesSig = filesSig;
+            RenderTopFilesPanel(InspTopFilesPanel, proc.ProcessName, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
         }
-
-        RenderTopFilesPanel(InspTopFilesPanel, proc.ProcessName, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
     }
 
     private void RenderTopFilesPanel(StackPanel container, string processName, List<FileWriteStat> files, bool isEtwMode)
@@ -798,24 +930,21 @@ public partial class MainWindow : Window
         }
     }
 
+    private static readonly (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) BadgeRed = (
+        FreezeBrushArgb(48, 242, 63, 67), FreezeBrushArgb(160, 242, 63, 67), FreezeBrush(252, 165, 165));
+    private static readonly (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) BadgeAmber = (
+        FreezeBrushArgb(44, 240, 178, 50), FreezeBrushArgb(150, 240, 178, 50), FreezeBrush(253, 224, 130));
+    private static readonly (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) BadgeGreen = (
+        FreezeBrushArgb(40, 35, 165, 90), FreezeBrushArgb(145, 35, 165, 90), FreezeBrush(185, 217, 193));
+    private static readonly (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) BadgeSlate = (
+        FreezeBrushArgb(32, 174, 191, 199), FreezeBrushArgb(95, 174, 191, 199), FreezeBrush(174, 191, 199));
+
     private static (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) GetIntentBadgeColors(WriteIntentKind kind) => kind switch
     {
-        WriteIntentKind.CrashDump or WriteIntentKind.MemorySwap or WriteIntentKind.ReplayBuffer => (
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(48, 242, 63, 67)),
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 242, 63, 67)),
-            new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165))),
-        WriteIntentKind.LogOrTelemetry or WriteIntentKind.DatabaseOrState or WriteIntentKind.AiWorkspaceOrPlugin => (
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(44, 240, 178, 50)),
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 240, 178, 50)),
-            new SolidColorBrush(System.Windows.Media.Color.FromRgb(253, 224, 130))),
-        WriteIntentKind.InstallerOrUpdate or WriteIntentKind.UserDownloadOrMedia => (
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 35, 165, 90)),
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(145, 35, 165, 90)),
-            new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193))),
-        _ => (
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(32, 174, 191, 199)),
-            new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 174, 191, 199)),
-            new SolidColorBrush(System.Windows.Media.Color.FromRgb(174, 191, 199)))
+        WriteIntentKind.CrashDump or WriteIntentKind.MemorySwap or WriteIntentKind.ReplayBuffer => BadgeRed,
+        WriteIntentKind.LogOrTelemetry or WriteIntentKind.DatabaseOrState or WriteIntentKind.AiWorkspaceOrPlugin => BadgeAmber,
+        WriteIntentKind.InstallerOrUpdate or WriteIntentKind.UserDownloadOrMedia => BadgeGreen,
+        _ => BadgeSlate
     };
 
     private void RefreshAlertsList(bool selectFirst = false)
@@ -1031,10 +1160,11 @@ public partial class MainWindow : Window
 
     private void ProcessGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ProcessGrid.SelectedItem is ProcessSnapshotView proc)
+        if (_isUpdatingGridSelection) return;
+        if (ProcessGrid.SelectedItem is ProcessRowModel row)
         {
-            _selectedProcessKey = proc.ProcessKey;
-            RenderInspector(proc);
+            _selectedProcessKey = row.ProcessKey;
+            RenderInspector(row.Source);
         }
     }
 
