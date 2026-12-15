@@ -39,6 +39,7 @@ public class AppConfig
     public int SustainedTrickleMinutes { get; set; } = 15;
 
     // Alert & UI behavior
+    public bool EnableSmartFilter { get; set; } = true;
     public int AlertCooldownMinutes { get; set; } = 15;
     public bool EnableNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
@@ -59,12 +60,32 @@ public class AppConfig
     };
 }
 
+public enum WriteIntentKind
+{
+    Unknown,
+    InstallerOrUpdate,
+    UserDownloadOrMedia,
+    LogOrTelemetry,
+    CrashDump,
+    DatabaseOrState,
+    ReplayBuffer,
+    ShaderCache,
+    MemorySwap,
+    SystemMetadataFlush,
+    AppCacheOrTemp,
+    AiWorkspaceOrPlugin,
+    VirtualDiskOrContainer
+}
+
 public class FileWriteStat
 {
     public string FilePath { get; set; } = string.Empty;
     public long TotalBytes { get; set; }
     public long WriteCount { get; set; }
     public DateTime LastWriteTime { get; set; }
+    public WriteIntentKind IntentKind { get; set; } = WriteIntentKind.Unknown;
+    public string IntentLabel { get; set; } = string.Empty;
+    public string IntentReason { get; set; } = string.Empty;
 }
 
 public class DiagnosisResult

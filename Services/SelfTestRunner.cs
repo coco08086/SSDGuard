@@ -174,6 +174,48 @@ public static class SelfTestRunner
             results.Add(("Localization", false, ex.Message));
         }
 
+        // 6. Smart WriteIntentClassifier (suppresses setup/updater & routine System flush, catches real log flood & heavy pagefile swap)
+        try
+        {
+            var detector = new AnomalyDetector();
+            var cfg = new AppConfig { EnableSmartFilter = true, BurstPerMinuteMB = 150, StealthDailyGB = 2.0 };
+
+            // Case A: updater writing 550 MB => suppressed!
+            var updater = new ProcessWriteTracker("updater", 9001) { WriteBytesPerSec = 200 * 1024 * 1024, Last1MinBytes = 550L * 1024 * 1024 };
+            updater.WrittenFiles[@"C:\Users\u\AppData\Local\Programs\App\app.exe"] = new FileWriteStat { FilePath = @"C:\Users\u\AppData\Local\Programs\App\app.exe", TotalBytes = 550L * 1024 * 1024 };
+            var aUpdater = detector.Evaluate(updater, cfg, 2);
+
+            // Case B: System routine 3 GB cache flush (even with a .gemini file in cache) => suppressed & System diag!
+            var sysRoutine = new ProcessWriteTracker("System", 4) { TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
+            sysRoutine.WrittenFiles[@"C:\$LogFile"] = new FileWriteStat { FilePath = @"C:\$LogFile", TotalBytes = 2500L * 1024 * 1024 };
+            sysRoutine.WrittenFiles[@"C:\Users\u\.gemini\tmp.dat"] = new FileWriteStat { FilePath = @"C:\Users\u\.gemini\tmp.dat", TotalBytes = 10L * 1024 * 1024 };
+            var aSysRoutine = detector.Evaluate(sysRoutine, cfg, 2);
+            var sysDiagCheck = DiagnosisEngine.Analyze("System", "", sysRoutine.GetTopFiles(5));
+
+            // Case C: System heavy pagefile.sys swap (800 MB) => MUST ALERT!
+            var sysSwap = new ProcessWriteTracker("System", 4) { TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
+            sysSwap.WrittenFiles[@"C:\pagefile.sys"] = new FileWriteStat { FilePath = @"C:\pagefile.sys", TotalBytes = 800L * 1024 * 1024 };
+            var aSysSwap = detector.Evaluate(sysSwap, cfg, 2);
+
+            // Case D: nordsec-threatprotection-service writing 180 MB logs => MUST ALERT!
+            var nord = new ProcessWriteTracker("nordsec-threatprotection-service", 9002) { Last1MinBytes = 180L * 1024 * 1024 };
+            nord.WrittenFiles[@"C:\ProgramData\NordVPN\Logs\threat.log"] = new FileWriteStat { FilePath = @"C:\ProgramData\NordVPN\Logs\threat.log", TotalBytes = 180L * 1024 * 1024 };
+            var aNord = detector.Evaluate(nord, cfg, 2);
+
+            bool ok = aUpdater == null &&
+                      aSysRoutine == null &&
+                      sysDiagCheck.Category.Contains("系統核心") &&
+                      aSysSwap != null &&
+                      aNord != null;
+
+            results.Add(("SmartWriteIntent", ok,
+                $"updaterSuppressed={aUpdater == null}, sysRoutineSuppressed={aSysRoutine == null}, sysCat={sysDiagCheck.Category}, sysSwapAlert={aSysSwap != null}, nordAlert={aNord != null}"));
+        }
+        catch (Exception ex)
+        {
+            results.Add(("SmartWriteIntent", false, ex.Message));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;

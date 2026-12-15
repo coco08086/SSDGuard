@@ -122,8 +122,21 @@ public class AnomalyDetector
             // Soft elevated indicator without firing an alert
             if (speedMBps >= config.BurstSpeedMBps * 0.5 || last1MinMB >= config.BurstPerMinuteMB * 0.5)
             {
-                tracker.CurrentStatus = AlertSeverity.Warning;
-                tracker.CurrentStatusText = LocalizationService.T("StateElevated");
+                var softTop = tracker.GetTopFiles(6);
+                var softIntent = WriteIntentClassifier.AssessProcess(
+                    tracker.ProcessName, tracker.ExecutablePath, softTop,
+                    speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
+
+                if (config.EnableSmartFilter && softIntent.ShouldSuppressAlert)
+                {
+                    tracker.CurrentStatus = AlertSeverity.Info;
+                    tracker.CurrentStatusText = softIntent.SuppressionBadge;
+                }
+                else
+                {
+                    tracker.CurrentStatus = AlertSeverity.Warning;
+                    tracker.CurrentStatusText = LocalizationService.T("StateElevated");
+                }
             }
             else
             {
@@ -131,6 +144,26 @@ public class AnomalyDetector
                 tracker.CurrentStatusText = LocalizationService.T("StateNormal");
             }
             return null;
+        }
+
+        // SMART INTENT EVALUATION: inspect WHERE and WHY it is writing before alerting!
+        var topFiles = tracker.GetTopFiles(8);
+        var assessment = WriteIntentClassifier.AssessProcess(
+            tracker.ProcessName, tracker.ExecutablePath, topFiles,
+            speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
+
+        if (config.EnableSmartFilter && assessment.ShouldSuppressAlert)
+        {
+            tracker.CurrentStatus = AlertSeverity.Info;
+            tracker.CurrentStatusText = assessment.SuppressionBadge;
+            return null;
+        }
+
+        // Escalate to Critical if high-risk intent (CrashDump / ReplayBuffer / LogFlood)
+        if (assessment.IsHighRiskAnomaly && severity == AlertSeverity.Warning &&
+            (assessment.DominantIntent == WriteIntentKind.CrashDump || assessment.DominantIntent == WriteIntentKind.ReplayBuffer))
+        {
+            severity = AlertSeverity.Critical;
         }
 
         tracker.CurrentStatus = severity;
@@ -153,8 +186,10 @@ public class AnomalyDetector
         tracker.BytesAtLastAlert = tracker.TodayTotalBytes;
         tracker.AnomalyCountToday++;
 
-        var topFiles = tracker.GetTopFiles(8);
         var diagnosis = DiagnosisEngine.Analyze(tracker.ProcessName, tracker.ExecutablePath, topFiles);
+        string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown
+            ? $"[{assessment.DominantLabel}] {triggerReason}"
+            : triggerReason;
 
         return new AnomalyAlert
         {
@@ -164,7 +199,7 @@ public class AnomalyDetector
             ExecutablePath = tracker.ExecutablePath,
             AnomalyType = triggeredType.Value,
             Severity = severity,
-            TriggerReason = triggerReason,
+            TriggerReason = enrichedReason,
             CurrentSpeedMBps = Math.Round(speedMBps, 2),
             Last1MinMB = Math.Round(last1MinMB, 2),
             Last1HourMB = Math.Round(last1HourMB, 2),

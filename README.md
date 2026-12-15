@@ -19,13 +19,16 @@
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
   - Smart cooldown with automatic re-alerting if volume doubles, plus Whitelist & 1-hour Snooze.
+- **Smart Write-Intent Classifier & Noise Filter / 智慧寫入意圖判斷與降噪**
+  - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).
+  - Automatically suppresses false-positive alerts from routine installers (`setup`/`updater`), user downloads, and normal Windows Cache Manager flushes while prioritizing real SSD killers.
 - **Built-in Root-Cause Diagnosis & Path Heuristics / 常見禍首自動診斷引擎**
   - Built-in countermeasure playbooks for **NordVPN / VPNs, NVIDIA Drivers, AMD Adrenalin, Antigravity / VS Code / AI Plugins & MCP, Node/Electron, Browsers, Windows Defender / SearchIndexer / System**.
   - Automatic file-path signal detection for `.log/.etl` floods, `.sqlite/.db-wal` churn, `pagefile.sys` memory swapping, and `.dmp` crash loops.
 - **One-Click Countermeasures / 一鍵快速處置**
   - Open App Folder, Open Written Target Folder, Suspend / Resume Process (`NtSuspendProcess`), Safe Terminate (with critical Windows process guard), Snooze 1h, Whitelist, and Copy Diagnostic Report.
 - **Atmospheric Dark HUD + Custom Background / 氛圍深色 HUD 與自訂背景**
-  - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
+  - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, 60/120Hz smooth animated mouse-wheel scrolling, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
 - **6 Languages (Live Switching) / 六國語言即時切換**
   - `繁體中文 (台灣)` · `简体中文` · `English` · `日本語` · `한국어` · `Deutsch`
 - **Near-Zero Self SSD Wear / 工具自身絕不偷寫 SSD**
@@ -35,7 +38,7 @@
 
 ## 📦 Installation / 安裝方式
 
-1. Download `SSDGuard-Setup-1.2.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
+1. Download `SSDGuard-Setup-1.3.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
 2. Run the installer — creates Start Menu shortcuts for both Standard Mode and **Admin Deep Mode (ETW)**.
 
 ---

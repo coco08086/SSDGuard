@@ -41,6 +41,20 @@ public static class Win32ProcessApi
     [DllImport("ntdll.dll", SetLastError = false)]
     private static extern int NtResumeProcess(IntPtr processHandle);
 
+    [DllImport("psapi.dll", SetLastError = true)]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    public static void TrimSelfMemory()
+    {
+        try
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false);
+            using var proc = Process.GetCurrentProcess();
+            EmptyWorkingSet(proc.Handle);
+        }
+        catch { }
+    }
+
     public static bool IsRunningAsAdministrator()
     {
         try

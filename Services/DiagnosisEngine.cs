@@ -27,6 +27,44 @@ public static class DiagnosisEngine
 
     private static DiagnosisResult MatchKnownApplication(string name, string path, List<string> filePaths, string lang)
     {
+        // 0. Always classify Windows Kernel (System PID 4) FIRST so cached app file paths don't mislabel System as an IDE/Browser
+        if (name == "system" || name == "registry" || name == "memory compression")
+        {
+            return lang switch
+            {
+                "zh-CN" => Make("Windows 系统内核 / 驱动层", "System (PID 4) 内核写入（虚拟内存交换、NTFS 或内核驱动）",
+                    "System 代表 Windows 内核与所有内核模式驱动的写入，常见为内存不足狂写 pagefile.sys，或系统缓存管理器帮其他程序延迟刷盘。",
+                    "在管理员模式查看下方各文件的用途标签：若是 pagefile.sys，说明物理内存不足，请关闭高内存占用程序。",
+                    "切勿强行结束 System 进程（会导致蓝屏）。",
+                    "确保 SSD 保留至少 15–20% 剩余空间并更新相关硬件驱动。"),
+                "en" => Make("Windows Kernel / Drivers", "System (PID 4) Kernel Writes (Pagefile Swap, NTFS, or Cache Flush)",
+                    "System (PID 4) aggregates Windows kernel and driver writes, including pagefile.sys swapping under low RAM and Cache Manager delayed flushes.",
+                    "Inspect the per-file purpose tags below: if pagefile.sys dominates, RAM is exhausted—close heavy memory apps.",
+                    "Never terminate the System process (will cause a BSOD).",
+                    "Keep 15–20% free space on your SSD and check for hardware driver updates."),
+                "ja" => Make("Windows カーネル / ドライバ層", "System (PID 4) カーネル書き込み（仮想メモリ・NTFS・キャッシュフラッシュ）",
+                    "System プロセスはカーネルとドライバ全体の書き込みを集約します。RAM 不足による pagefile.sys へのスワップや遅延書き戻しが代表例です。",
+                    "下のファイル用途タグを確認：pagefile.sys が多い場合はメモリ不足のため、重いアプリを閉じてください。",
+                    "System プロセスは絶対に終了しないでください（ブルースクリーンの原因になります）。",
+                    "SSD の空き容量を 15〜20% 以上確保し、ドライバを最新にしてください。"),
+                "ko" => Make("Windows 커널 / 드라이버 계층", "System (PID 4) 커널 쓰기 (가상 메모리 스왑, NTFS 또는 캐시 플러시)",
+                    "System 프로세스는 Windows 커널과 드라이버 쓰기(RAM 부족 시 pagefile.sys 스왑 및 캐시 지연 쓰기)를 포함합니다.",
+                    "아래 파일별 용도 태그 확인: pagefile.sys가 많다면 RAM 부족이므로 메모리 점유가 높은 앱을 닫으세요.",
+                    "System 프로세스는 절대 종료하지 마세요 (블루스크린 발생).",
+                    "SSD 여유 공간을 최소 15~20% 유지하고 하드웨어 드라이버를 점검하세요."),
+                "de" => Make("Windows-Kernel / Treiber", "System (PID 4) Kernel-Schreibvorgänge (Pagefile, NTFS, Cache-Flush)",
+                    "System (PID 4) bündelt Kernel-, Treiber- und Cache-Manager-Schreibzugriffe – kritisch v. a. bei pagefile.sys unter RAM-Mangel.",
+                    "Unten die Dateizweck-Tags prüfen: dominiert pagefile.sys, ist der RAM voll.",
+                    "Den System-Prozess niemals beenden (Bluescreen).",
+                    "Mindestens 15–20 % freien SSD-Speicher lassen und Treiber aktuell halten."),
+                _ => Make("Windows 系統核心 / 驅動層", "System (PID 4) 核心寫入（虛擬記憶體交換、NTFS 或系統快取沖洗）",
+                    "System 程序代表 Windows 核心與所有核心模式驅動的寫入，包含實體記憶體不足狂寫 pagefile.sys，以及 Windows Cache Manager 替各程式延遲寫回磁碟的快取沖洗。",
+                    "檢視下方各寫入檔案的「用途標籤」：若為 pagefile.sys，代表 RAM 不足，請關閉高記憶體佔用程式。",
+                    "切勿嘗試終止 System 程序（會導致系統藍屏）。",
+                    "建議 SSD 保留至少 15–20% 剩餘空間並檢查相關硬體驅動更新。")
+            };
+        }
+
         // 1. NordVPN
         if (ContainsAny(name, "nordvpn", "nordlynx", "nordsec") || ContainsAny(path, @"\nordvpn\"))
         {
@@ -315,43 +353,7 @@ public static class DiagnosisEngine
             };
         }
 
-        // 8. Windows System / Defender / Search / Telemetry
-        if (name == "system" || name == "registry" || name == "memory compression")
-        {
-            return lang switch
-            {
-                "zh-CN" => Make("Windows 系统内核 / 驱动层", "System (PID 4) 内核写入（虚拟内存交换、NTFS 或内核驱动）",
-                    "System 代表 Windows 内核与所有内核模式驱动的写入，常见为内存不足狂写 pagefile.sys 或特定驱动缓存写入。",
-                    "在管理员模式查看写入文件：若是 pagefile.sys，说明物理内存不足，请关闭高内存占用程序。",
-                    "切勿强行结束 System 进程（会导致蓝屏）。",
-                    "确保 SSD 保留至少 15–20% 剩余空间并更新相关硬件驱动。"),
-                "en" => Make("Windows Kernel / Drivers", "System (PID 4) Kernel Writes (Pagefile Swap, NTFS, or Drivers)",
-                    "System (PID 4) aggregates Windows kernel and kernel-mode driver writes, most commonly pagefile.sys swapping under low RAM or driver buffers.",
-                    "Inspect target files in Admin ETW mode: if pagefile.sys dominates, RAM is exhausted—close heavy memory apps.",
-                    "Never terminate the System process (will cause a BSOD).",
-                    "Keep 15–20% free space on your SSD and check for hardware driver updates."),
-                "ja" => Make("Windows カーネル / ドライバ層", "System (PID 4) カーネル書き込み（仮想メモリ・NTFS・ドライバ）",
-                    "System プロセスはカーネルとドライバ全体の書き込みを集約します。RAM 不足による pagefile.sys へのスワップが代表例です。",
-                    "管理者モードで書き込み先を確認：pagefile.sys が多い場合はメモリ不足のため、重いアプリを閉じてください。",
-                    "System プロセスは絶対に終了しないでください（ブルースクリーンの原因になります）。",
-                    "SSD の空き容量を 15〜20% 以上確保し、ドライバを最新にしてください。"),
-                "ko" => Make("Windows 커널 / 드라이버 계층", "System (PID 4) 커널 쓰기 (가상 메모리 스왑, NTFS 또는 드라이버)",
-                    "System 프로세스는 Windows 커널과 커널 드라이버의 쓰기를 포함하며, RAM 부족으로 인한 pagefile.sys 스왑이 가장 흔합니다.",
-                    "관리자 모드에서 쓰기 파일 확인: pagefile.sys가 많다면 RAM 부족이므로 메모리 점유가 높은 앱을 닫으세요.",
-                    "System 프로세스는 절대 종료하지 마세요 (블루스크린 발생).",
-                    "SSD 여유 공간을 최소 15~20% 유지하고 하드웨어 드라이버를 점검하세요."),
-                "de" => Make("Windows-Kernel / Treiber", "System (PID 4) Kernel-Schreibvorgänge (Pagefile, NTFS, Treiber)",
-                    "System (PID 4) bündelt Kernel- und Treiber-Schreibzugriffe – meist pagefile.sys bei RAM-Knappheit.",
-                    "Im Admin-ETW-Modus die Zieldateien prüfen: dominiert pagefile.sys, ist der RAM voll.",
-                    "Den System-Prozess niemals beenden (Bluescreen).",
-                    "Mindestens 15–20 % freien SSD-Speicher lassen und Treiber aktuell halten."),
-                _ => Make("Windows 系統核心 / 驅動層", "System (PID 4) 核心寫入（虛擬記憶體交換、NTFS 或核心驅動）",
-                    "System 程序代表 Windows 核心與所有核心模式驅動的寫入。常見原因為實體記憶體不足狂寫 pagefile.sys、NTFS 日誌或特定驅動寫入。",
-                    "切至管理員模式查看主要寫入檔案：若為 pagefile.sys，代表 RAM 不足，請關閉高記憶體佔用程式。",
-                    "切勿嘗試終止 System 程序（會導致系統藍屏）。",
-                    "建議 SSD 保留至少 15–20% 剩餘空間並檢查相關硬體驅動更新。")
-            };
-        }
+        // 8. Windows Defender / Search / Telemetry
 
         if (ContainsAny(name, "msmpeng", "mpdefender", "nissrv", "securityhealth", "searchindexer", "compattelrunner", "tiworker", "trustedinstaller"))
         {

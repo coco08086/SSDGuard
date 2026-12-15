@@ -209,6 +209,7 @@ public partial class MainWindow : Window
         HintCooldownText.Text = LocalizationService.T("HintCooldown");
 
         SecSystemText.Text = LocalizationService.T("SecSystem");
+        CfgSmartFilterCheck.Content = LocalizationService.T("CheckSmartFilter");
         CfgNotifyCheck.Content = LocalizationService.T("CheckNotify");
         CfgTrayCloseCheck.Content = LocalizationService.T("CheckTrayClose");
         CfgStartMinCheck.Content = LocalizationService.T("CheckStartMin");
@@ -416,6 +417,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+            Win32ProcessApi.TrimSelfMemory();
             _tray.ShowInfoNotification(
                 LocalizationService.T("TrayMinimizedTitle"),
                 LocalizationService.T("TrayMinimizedBody"));
@@ -440,6 +442,7 @@ public partial class MainWindow : Window
             if (_coordinator.Config.MinimizeToTrayOnClose)
             {
                 Hide();
+                Win32ProcessApi.TrimSelfMemory();
                 e.Handled = true;
             }
             return;
@@ -706,10 +709,10 @@ public partial class MainWindow : Window
             });
         }
 
-        RenderTopFilesPanel(InspTopFilesPanel, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
+        RenderTopFilesPanel(InspTopFilesPanel, proc.ProcessName, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
     }
 
-    private void RenderTopFilesPanel(StackPanel container, List<FileWriteStat> files, bool isEtwMode)
+    private void RenderTopFilesPanel(StackPanel container, string processName, List<FileWriteStat> files, bool isEtwMode)
     {
         container.Children.Clear();
         if (files.Count == 0)
@@ -725,26 +728,95 @@ public partial class MainWindow : Window
             return;
         }
 
+        WriteIntentClassifier.AnnotateFiles(processName, files);
+
         foreach (var f in files)
         {
-            var row = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
-            row.Children.Add(new TextBlock
+            var badgeColors = GetIntentBadgeColors(f.IntentKind);
+            var card = new Border
+            {
+                Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 7, 19, 24)),
+                BorderBrush = badgeColors.Border,
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                Padding = new Thickness(9, 6, 6, 6),
+                Margin = new Thickness(0, 0, 0, 7)
+            };
+
+            var row = new StackPanel();
+            var header = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
+
+            var tag = new Border
+            {
+                Background = badgeColors.Bg,
+                BorderBrush = badgeColors.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(5, 1, 5, 1),
+                Margin = new Thickness(0, 0, 7, 2)
+            };
+            tag.Child = new TextBlock
+            {
+                Text = f.IntentLabel,
+                Foreground = badgeColors.Fg,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold
+            };
+            header.Children.Add(tag);
+
+            header.Children.Add(new TextBlock
             {
                 Text = LocalizationService.T("FileWritesFmt", FormatHelper.FormatBytes(f.TotalBytes), f.WriteCount),
                 Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193)),
                 FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-                FontSize = 11.3
+                FontSize = 11.2,
+                VerticalAlignment = VerticalAlignment.Center
             });
+            row.Children.Add(header);
+
             row.Children.Add(new TextBlock
             {
                 Text = f.FilePath,
-                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(196, 209, 215)),
+                Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(230, 236, 238)),
                 FontSize = 11.3,
-                TextWrapping = TextWrapping.Wrap
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 1, 0, 2)
             });
-            container.Children.Add(row);
+
+            if (!string.IsNullOrWhiteSpace(f.IntentReason))
+            {
+                row.Children.Add(new TextBlock
+                {
+                    Text = f.IntentReason,
+                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(143, 169, 178)),
+                    FontSize = 11.0,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
+            card.Child = row;
+            container.Children.Add(card);
         }
     }
+
+    private static (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Fg) GetIntentBadgeColors(WriteIntentKind kind) => kind switch
+    {
+        WriteIntentKind.CrashDump or WriteIntentKind.MemorySwap or WriteIntentKind.ReplayBuffer => (
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(48, 242, 63, 67)),
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(160, 242, 63, 67)),
+            new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165))),
+        WriteIntentKind.LogOrTelemetry or WriteIntentKind.DatabaseOrState or WriteIntentKind.AiWorkspaceOrPlugin => (
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(44, 240, 178, 50)),
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(150, 240, 178, 50)),
+            new SolidColorBrush(System.Windows.Media.Color.FromRgb(253, 224, 130))),
+        WriteIntentKind.InstallerOrUpdate or WriteIntentKind.UserDownloadOrMedia => (
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 35, 165, 90)),
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(145, 35, 165, 90)),
+            new SolidColorBrush(System.Windows.Media.Color.FromRgb(185, 217, 193))),
+        _ => (
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(32, 174, 191, 199)),
+            new SolidColorBrush(System.Windows.Media.Color.FromArgb(95, 174, 191, 199)),
+            new SolidColorBrush(System.Windows.Media.Color.FromRgb(174, 191, 199)))
+    };
 
     private void RefreshAlertsList(bool selectFirst = false)
     {
@@ -791,7 +863,7 @@ public partial class MainWindow : Window
             });
         }
 
-        RenderTopFilesPanel(AlertTopFilesPanel, alert.TopFiles, true);
+        RenderTopFilesPanel(AlertTopFilesPanel, alert.ProcessName, alert.TopFiles, true);
     }
 
     private void LoadSettingsIntoUi()
@@ -809,6 +881,7 @@ public partial class MainWindow : Window
             CfgTrickleMinBox.Text = cfg.SustainedTrickleMinutes.ToString();
             CfgCooldownBox.Text = cfg.AlertCooldownMinutes.ToString();
 
+            CfgSmartFilterCheck.IsChecked = cfg.EnableSmartFilter;
             CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
@@ -1123,6 +1196,7 @@ public partial class MainWindow : Window
         cfg.SustainedTrickleMBPerMin = trickleMB;
         cfg.SustainedTrickleMinutes = trickleMin;
         cfg.AlertCooldownMinutes = cooldown;
+        cfg.EnableSmartFilter = CfgSmartFilterCheck.IsChecked == true;
         cfg.EnableNotifications = CfgNotifyCheck.IsChecked == true;
         cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
         cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;
