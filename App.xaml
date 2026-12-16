@@ -388,6 +388,7 @@
                             <ContentPresenter IsHitTestVisible="False"
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                               Margin="9,5,24,5"
                                               VerticalAlignment="Center"
                                               HorizontalAlignment="Left"/>

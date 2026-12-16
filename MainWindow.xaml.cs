@@ -10,7 +10,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using SSDGuard.Models;
 using SSDGuard.Native;
@@ -107,6 +107,7 @@ public partial class MainWindow : Window
         _storage = storage;
         _tray = tray;
         _exitAppAction = exitAppAction;
+        SourceInitialized += (_, _) => ApplyRenderingMode();
 
         // Bind ObservableCollections once for smooth, zero-stutter in-place updates
         ProcessGrid.ItemsSource = _processRows;
@@ -248,6 +249,7 @@ public partial class MainWindow : Window
         SecAppearanceText.Text = LocalizationService.T("SecAppearance");
         LabelLanguageText.Text = LocalizationService.T("LabelLanguage");
         CfgUseBgCheck.Content = LocalizationService.T("CheckUseBg");
+        SoftwareRenderingText.Text = LocalizationService.T("CheckSoftwareRendering");
         BtnChooseBg.Content = LocalizationService.T("BtnChooseBg");
         BtnResetBg.Content = LocalizationService.T("BtnResetBg");
         LabelBlurText.Text = LocalizationService.T("LabelBlur");
@@ -436,9 +438,11 @@ public partial class MainWindow : Window
         {
             BgCurrentPathText.Text = LocalizationService.T("BgDisabledLabel");
         }
-        else if (!string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath) && File.Exists(cfg.CustomBackgroundPath))
+        else if (!string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath))
         {
-            BgCurrentPathText.Text = LocalizationService.T("BgCustomLabel", cfg.CustomBackgroundPath);
+            BgCurrentPathText.Text = BackdropImage.Background == null
+                ? LocalizationService.T("BgLoadFailed")
+                : LocalizationService.T("BgCustomLabel", cfg.CustomBackgroundPath);
         }
         else
         {
@@ -446,39 +450,46 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ApplyBackgroundAppearance()
+    private void ApplyRenderingMode()
+    {
+        // The native handle exists before the root visual is attached on tray startup.
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle != IntPtr.Zero && HwndSource.FromHwnd(handle)?.CompositionTarget is { } target)
+        {
+            target.RenderMode = _coordinator.Config.UseSoftwareRendering
+                ? RenderMode.SoftwareOnly : RenderMode.Default;
+        }
+    }
+
+    private void ApplyScrim()
+    {
+        BackdropScrim.Opacity = BackdropBottomScrim.Opacity =
+            Math.Clamp(_coordinator.Config.BackgroundScrimOpacity, 0.35, 0.95);
+    }
+
+    private bool ApplyBackgroundAppearance()
     {
         var cfg = _coordinator.Config;
-
-        BackdropBlurEffect.Radius = Math.Clamp(cfg.BackgroundBlurRadius, 0, 20);
-        BackdropScrimLayer.Opacity = Math.Clamp(cfg.BackgroundScrimOpacity, 0.35, 0.95);
-
-        if (!cfg.UseBackgroundImage || string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath) || !File.Exists(cfg.CustomBackgroundPath))
+        ApplyScrim();
+        if (cfg.UseBackgroundImage && !string.IsNullOrWhiteSpace(cfg.CustomBackgroundPath))
         {
-            BackdropImage.Source = null;
-            BackdropImage.Visibility = Visibility.Collapsed;
-            UpdateBackgroundPathLabel();
-            return;
+            try
+            {
+                BackdropImage.SetImage(WindowBackdrop.Load(cfg.CustomBackgroundPath), cfg.BackgroundBlurRadius);
+                UpdateBackgroundPathLabel();
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+                or ArgumentException or FormatException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+            {
+                BackdropImage.SetImage(null, 0);
+                BgCurrentPathText.Text = LocalizationService.T("BgLoadFailed");
+                return false;
+            }
         }
-
-        BackdropImage.Visibility = Visibility.Visible;
-        try
-        {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(cfg.CustomBackgroundPath, UriKind.Absolute);
-            bmp.EndInit();
-            bmp.Freeze();
-            BackdropImage.Source = bmp;
-        }
-        catch
-        {
-            BackdropImage.Source = null;
-            BackdropImage.Visibility = Visibility.Collapsed;
-        }
-
+        BackdropImage.SetImage(null, 0);
         UpdateBackgroundPathLabel();
+        return true;
     }
 
     public void TogglePause()
@@ -1069,6 +1080,7 @@ public partial class MainWindow : Window
             CfgCheckUpdateStartupCheck.IsChecked = cfg.CheckUpdatesOnStartup;
 
             CfgUseBgCheck.IsChecked = cfg.UseBackgroundImage;
+            CfgSoftwareRenderingCheck.IsChecked = cfg.UseSoftwareRendering;
             CfgBlurSlider.Value = Math.Clamp(cfg.BackgroundBlurRadius, 0, 20);
             CfgScrimSlider.Value = Math.Clamp(cfg.BackgroundScrimOpacity, 0.35, 0.95);
             CfgBlurValueText.Text = $"{CfgBlurSlider.Value:0} px";
@@ -1110,6 +1122,14 @@ public partial class MainWindow : Window
         else if (sender == NavSettings) SwitchSection(3);
     }
 
+    private void RenderingMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingSettings) return;
+        _coordinator.Config.UseSoftwareRendering = CfgSoftwareRenderingCheck.IsChecked == true;
+        ApplyRenderingMode();
+        _coordinator.UpdateConfig(_coordinator.Config);
+    }
+
     private void BgControl_Changed(object sender, RoutedEventArgs e)
     {
         if (_isLoadingSettings) return;
@@ -1125,7 +1145,8 @@ public partial class MainWindow : Window
         _coordinator.Config.BackgroundScrimOpacity = Math.Round(CfgScrimSlider.Value, 2);
         CfgBlurValueText.Text = $"{CfgBlurSlider.Value:0} px";
         CfgScrimValueText.Text = $"{CfgScrimSlider.Value * 100:0}%";
-        ApplyBackgroundAppearance();
+        BackdropImage.SetBlur(_coordinator.Config.BackgroundBlurRadius);
+        ApplyScrim();
     }
 
     private void ChooseBackground_Click(object sender, RoutedEventArgs e)
@@ -1143,9 +1164,10 @@ public partial class MainWindow : Window
             _isLoadingSettings = true;
             CfgUseBgCheck.IsChecked = true;
             _isLoadingSettings = false;
-            ApplyBackgroundAppearance();
+            bool loaded = ApplyBackgroundAppearance();
             _coordinator.UpdateConfig(_coordinator.Config);
-            SetFooterStatus(LocalizationService.T("StatusBgApplied", Path.GetFileName(dialog.FileName)));
+            SetFooterStatus(loaded ? LocalizationService.T("StatusBgApplied", Path.GetFileName(dialog.FileName))
+                                   : LocalizationService.T("BgLoadFailed"));
         }
     }
 

@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using SSDGuard.Models;
+using SSDGuard.Utils;
 using SSDGuard.Services;
 
 namespace SSDGuard.Services;
@@ -240,6 +243,15 @@ public static class SelfTestRunner
             results.Add(("NotificationPolicy", false, ex.Message));
         }
 
+        try
+        {
+            TestBackdrop(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("Backdrop", false, ex.ToString()));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;
@@ -250,6 +262,80 @@ public static class SelfTestRunner
             if (!passed) allPassed = false;
         }
         return allPassed ? 0 : 1;
+    }
+
+    private static void TestBackdrop(List<(string Name, bool Passed, string Detail)> results)
+    {
+        // A sharp vertical boundary makes tiling, incorrect cropping and ineffective blur visible.
+        const int w = 320, h = 180;
+        var pixels = new int[w * h];
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] = i % w < w / 2 ? unchecked((int)0xffff0000) : unchecked((int)0xff0000ff);
+        var pattern = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, pixels, w * 4);
+        string path = Path.Combine(Path.GetTempPath(), $"ssdguard_bg_{Guid.NewGuid():N}.png");
+        BitmapSource source;
+        try
+        {
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(pattern));
+            using (var stream = File.Create(path)) encoder.Save(stream);
+            source = WindowBackdrop.Load(path);
+        }
+        finally { File.Delete(path); }
+
+        var backdrop = new WindowBackdrop();
+        var panel = new System.Windows.Controls.Grid();
+        panel.Children.Add(backdrop);
+        var overlay = new System.Windows.Controls.Border
+        {
+            Width = 72, Height = 28, HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+        };
+        panel.Children.Add(overlay);
+        void Arrange(int width, int height)
+        {
+            panel.Measure(new System.Windows.Size(width, height));
+            panel.Arrange(new System.Windows.Rect(0, 0, width, height));
+            panel.UpdateLayout();
+        }
+        int[] Render()
+        {
+            Arrange(w, h);
+            var output = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+            output.Render(panel);
+            int[] data = new int[w * h];
+            output.CopyPixels(data, w * 4, 0);
+            return data;
+        }
+        backdrop.SetImage(source, 0);
+        Arrange(w, h);
+        var original = Render();
+        results.Add(("Backdrop.ZeroBlur", source.IsFrozen && backdrop.CacheMode == null && backdrop.Effect == null &&
+            original.SequenceEqual(pixels), "Uncached image, exact pixels after file close"));
+        for (int i = 0; i < 4; i++)
+        {
+            overlay.Margin = new System.Windows.Thickness(0, i * 25, 0, 0);
+            overlay.Background = System.Windows.Media.Brushes.White;
+            if (Render().SequenceEqual(original)) throw new InvalidOperationException("Overlay not rendered");
+            overlay.Background = null;
+        }
+        results.Add(("Backdrop.Redraw", Render().SequenceEqual(original), "Overlay changes leave no residual pixels"));
+        backdrop.SetBlur(8);
+        backdrop.RefreshBlur();
+        var blurred = Render();
+        int edge = blurred[w * (h / 2) + w / 2];
+        results.Add(("Backdrop.Blur", (edge & 255) is > 0 and < 255 && (edge >>> 24) == 255 &&
+            (blurred[0] >>> 24) == 255 && backdrop.Effect == null, $"Edge pixel {edge:X8}"));
+        Arrange(200, 300);
+        backdrop.RefreshBlur();
+        results.Add(("Backdrop.Resize", backdrop.Background is ImageBrush
+            { ImageSource: BitmapSource { PixelWidth: 200, PixelHeight: 300, IsFrozen: true } }, "Portrait resize"));
+        backdrop.SetBlur(0);
+        Arrange(w, h);
+        results.Add(("Backdrop.Restore", Render().SequenceEqual(original), "Blur off restores original pixels"));
+        backdrop.SetBlur(5);
+        backdrop.SetImage(null, 0);
+        backdrop.RefreshBlur();
+        results.Add(("Backdrop.Disable", backdrop.Background == null, "Pending blur cannot restore cleared background"));
     }
 
     private static void TestNotificationPolicy(List<(string Name, bool Passed, string Detail)> results)

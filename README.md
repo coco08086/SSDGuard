@@ -31,6 +31,8 @@
 - **One-Click Countermeasures / 一鍵快速處置**
   - Open App Folder, Open Written Target Folder, Suspend / Resume Process (`NtSuspendProcess`), Safe Terminate (with critical Windows process guard), Snooze 1h, Whitelist, and Copy Diagnostic Report.
 - **Atmospheric Dark HUD + Custom Background / 氛圍深色 HUD 與自訂背景**
+  - If hovering over controls leaves image fragments, turn on **Settings → Display compatibility mode**. It switches the main window to software rendering immediately and remembers your choice. This may increase CPU use.
+  - 若滑鼠移過按鈕仍出現背景殘影，可至「設定與外觀」開啟「顯示相容模式」。主視窗會立即切換為軟體繪製並記住設定，CPU 用量可能增加。
   - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, 60/120Hz smooth animated mouse-wheel scrolling, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
 - **6 Languages (Live Switching) / 六國語言即時切換**
   - `繁體中文 (台灣)` · `简体中文` · `English` · `日本語` · `한국어` · `Deutsch`

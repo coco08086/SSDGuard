@@ -51,6 +51,7 @@ public class AppConfig
     // Appearance & Custom Background (akry.st atmospheric HUD style)
     public string Language { get; set; } = "zh-TW";
     public bool UseBackgroundImage { get; set; } = true;
+    public bool UseSoftwareRendering { get; set; }
     public string CustomBackgroundPath { get; set; } = string.Empty; // Empty => bundled default-bg.jpg
     public double BackgroundBlurRadius { get; set; } = 5.0;
     public double BackgroundScrimOpacity { get; set; } = 0.78;

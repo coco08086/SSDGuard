@@ -34,30 +34,13 @@
             </Rectangle>
         </Grid>
 
-        <!-- LAYER 0B: Full-bleed Custom User Background Image (GPU-cached so BlurEffect runs ONCE, never per frame!) -->
-        <Image x:Name="BackdropImage"
-               Stretch="UniformToFill"
-               HorizontalAlignment="Center"
-               VerticalAlignment="Center"
-               RenderOptions.BitmapScalingMode="HighQuality"
-               RenderTransformOrigin="0.5,0.5">
-            <Image.CacheMode>
-                <BitmapCache EnableClearType="False" SnapsToDevicePixels="True"/>
-            </Image.CacheMode>
-            <Image.RenderTransform>
-                <ScaleTransform ScaleX="1.05" ScaleY="1.05"/>
-            </Image.RenderTransform>
-            <Image.Effect>
-                <BlurEffect x:Name="BackdropBlurEffect" Radius="5" KernelType="Gaussian"/>
-            </Image.Effect>
-        </Image>
+        <!-- Plain, window-sized surface. No cached or transformed visual under hover targets. -->
+        <utils:WindowBackdrop x:Name="BackdropImage" IsHitTestVisible="False"
+                              RenderOptions.BitmapScalingMode="HighQuality"/>
 
-        <!-- LAYER 1: akry.st Signature Horizontal Gradient Scrim (GPU-cached) -->
-        <Grid x:Name="BackdropScrimLayer" Opacity="0.78" IsHitTestVisible="False">
-            <Grid.CacheMode>
-                <BitmapCache EnableClearType="False" SnapsToDevicePixels="True"/>
-            </Grid.CacheMode>
-            <Rectangle>
+        <!-- Draw both gradients directly without caching a translucent intermediate surface. -->
+        <Grid IsHitTestVisible="False">
+            <Rectangle x:Name="BackdropScrim">
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0.4" EndPoint="1,0.6">
                         <GradientStop Color="#FA071318" Offset="0.0"/>
@@ -68,7 +51,7 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <Rectangle Height="72" VerticalAlignment="Bottom">
+            <Rectangle x:Name="BackdropBottomScrim" Height="72" VerticalAlignment="Bottom">
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#00071318" Offset="0.0"/>
@@ -106,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.4.1" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.4.2" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -559,6 +542,10 @@
                                     </Grid>
 
                                     <CheckBox x:Name="CfgUseBgCheck" Content="" Margin="0,0,0,10" Checked="BgControl_Changed" Unchecked="BgControl_Changed"/>
+                                    <CheckBox x:Name="CfgSoftwareRenderingCheck" Margin="0,0,0,10"
+                                              Checked="RenderingMode_Changed" Unchecked="RenderingMode_Changed">
+                                        <TextBlock x:Name="SoftwareRenderingText" MaxWidth="325" TextWrapping="Wrap"/>
+                                    </CheckBox>
 
                                     <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="11,9" Margin="0,0,0,12">
                                         <StackPanel>
@@ -714,7 +701,7 @@
                             <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
                                 <StackPanel>
                                     <TextBlock x:Name="SecUpdatesText" Text="UPDATES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
-                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.4.1" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.4.2" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
                                     <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <CheckBox x:Name="CfgCheckUpdateStartupCheck" Content="" Margin="0,0,0,12"/>
                                     <WrapPanel>
