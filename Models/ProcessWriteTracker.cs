@@ -38,6 +38,7 @@ public class ProcessWriteTracker
     public long Last1MinBytes { get; set; }
     public long Last1HourBytes { get; set; }
     public long TodayTotalBytes { get; set; }
+    public long RestoredDailyBytes { get; set; }
     public long SessionTotalBytes { get; set; }
     public int AnomalyCountToday { get; set; }
 
@@ -49,6 +50,8 @@ public class ProcessWriteTracker
     // Alert state
     public DateTime? LastAlertTime { get; set; }
     public long BytesAtLastAlert { get; set; }
+    public AlertSeverity? LastAlertSeverity { get; set; }
+    public bool TrickleReported { get; set; }
     public AlertSeverity CurrentStatus { get; set; } = AlertSeverity.Info;
     public string CurrentStatusText { get; set; } = "正常";
 

@@ -18,10 +18,13 @@
   - **Admin Deep Mode (Kernel ETW)**: Tracks **true physical disk writes (`DiskIO`)**, **exact file paths (`FileIO`)** (normalized to `C:\...`), and kernel/driver writes (`System PID 4`). Switchable with one click.
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
-  - Smart cooldown with automatic re-alerting if volume doubles, plus Whitelist & 1-hour Snooze.
+  - Fresh writes only. Hourly and daily repeats need another threshold's worth of data after the previous alert. One continuous trickle generates one event unless risk increases. Cooldown, early escalation on doubled volume, whitelist and 1-hour snooze are supported.
 - **Smart Write-Intent Classifier & Noise Filter / 智慧寫入意圖判斷與降噪**
   - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).
   - Automatically suppresses false-positive alerts from routine installers (`setup`/`updater`), user downloads, and normal Windows Cache Manager flushes while prioritizing real SSD killers.
+  - **一般警告只記錄**（預設開啟）可在「設定與外觀」的智慧過濾下調整。一般超量只會出現在「異常警報」的「僅記錄」項目，不列入警報計數。未被過濾的連續高速寫入、嚴重異常和高風險檔案仍會通知。
+  - **錄影與快取**仍列入寫入統計。Discord Clips、OBS、FFmpeg 的過濾上限為每分鐘 1 GB、每小時 12 GB、每日 64 GB。Discord 主程式及符合路徑的掃描、縮圖快取上限為每分鐘 512 MB、每小時 4 GB、每日 16 GB。任一上限達到就恢復一般判斷。關閉智慧過濾可沿用原本的自訂門檻。
+  - 一般模式只有程序 I/O 計數，無法確認實際寫入目標或 SSD 落盤量。Discord 依執行檔位置及流量推測用途。管理員模式若能取得路徑，還會比對主要檔案類型，並檢查日誌和崩潰傾印等風險。
 - **Built-in Root-Cause Diagnosis & Path Heuristics / 常見禍首自動診斷引擎**
   - Built-in countermeasure playbooks for **NordVPN / VPNs, NVIDIA Drivers, AMD Adrenalin, Antigravity / VS Code / AI Plugins & MCP, Node/Electron, Browsers, Windows Defender / SearchIndexer / System**.
   - Automatic file-path signal detection for `.log/.etl` floods, `.sqlite/.db-wal` churn, `pagefile.sys` memory swapping, and `.dmp` crash loops.
@@ -40,7 +43,7 @@
 
 ## 📦 Installation / 安裝方式
 
-1. Download `SSDGuard-Setup-1.4.0.exe` from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
+1. Download the latest available installer from the [Releases](https://github.com/coco08086/SSDGuard/releases) page (requires [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)).
 2. Run the installer — creates Start Menu shortcuts for both Standard Mode and **Admin Deep Mode (ETW)**.
 
 ---

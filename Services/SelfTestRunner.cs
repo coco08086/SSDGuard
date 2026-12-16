@@ -186,19 +186,19 @@ public static class SelfTestRunner
             var aUpdater = detector.Evaluate(updater, cfg, 2);
 
             // Case B: System routine 3 GB cache flush (even with a .gemini file in cache) => suppressed & System diag!
-            var sysRoutine = new ProcessWriteTracker("System", 4) { TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
+            var sysRoutine = new ProcessWriteTracker("System", 4) { WriteBytesPerSec = 1024, TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
             sysRoutine.WrittenFiles[@"C:\$LogFile"] = new FileWriteStat { FilePath = @"C:\$LogFile", TotalBytes = 2500L * 1024 * 1024 };
             sysRoutine.WrittenFiles[@"C:\Users\u\.gemini\tmp.dat"] = new FileWriteStat { FilePath = @"C:\Users\u\.gemini\tmp.dat", TotalBytes = 10L * 1024 * 1024 };
             var aSysRoutine = detector.Evaluate(sysRoutine, cfg, 2);
             var sysDiagCheck = DiagnosisEngine.Analyze("System", "", sysRoutine.GetTopFiles(5));
 
             // Case C: System heavy pagefile.sys swap (800 MB) => MUST ALERT!
-            var sysSwap = new ProcessWriteTracker("System", 4) { TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
+            var sysSwap = new ProcessWriteTracker("System", 4) { WriteBytesPerSec = 1024, TodayTotalBytes = 3L * 1024 * 1024 * 1024 };
             sysSwap.WrittenFiles[@"C:\pagefile.sys"] = new FileWriteStat { FilePath = @"C:\pagefile.sys", TotalBytes = 800L * 1024 * 1024 };
             var aSysSwap = detector.Evaluate(sysSwap, cfg, 2);
 
             // Case D: nordsec-threatprotection-service writing 180 MB logs => MUST ALERT!
-            var nord = new ProcessWriteTracker("nordsec-threatprotection-service", 9002) { Last1MinBytes = 180L * 1024 * 1024 };
+            var nord = new ProcessWriteTracker("nordsec-threatprotection-service", 9002) { WriteBytesPerSec = 1024, Last1MinBytes = 180L * 1024 * 1024 };
             nord.WrittenFiles[@"C:\ProgramData\NordVPN\Logs\threat.log"] = new FileWriteStat { FilePath = @"C:\ProgramData\NordVPN\Logs\threat.log", TotalBytes = 180L * 1024 * 1024 };
             var aNord = detector.Evaluate(nord, cfg, 2);
 
@@ -231,6 +231,15 @@ public static class SelfTestRunner
             results.Add(("UpdateService", false, ex.Message));
         }
 
+        try
+        {
+            TestNotificationPolicy(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("NotificationPolicy", false, ex.Message));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;
@@ -241,5 +250,99 @@ public static class SelfTestRunner
             if (!passed) allPassed = false;
         }
         return allPassed ? 0 : 1;
+    }
+
+    private static void TestNotificationPolicy(List<(string Name, bool Passed, string Detail)> results)
+    {
+        const long MB = 1024 * 1024;
+        var cfg = new AppConfig();
+        var detector = new AnomalyDetector();
+        AnomalyAlert? Check(ProcessWriteTracker t) => detector.Evaluate(t, cfg, 2);
+        void Expect(string name, bool passed) => results.Add((name, passed, passed ? "OK" : "Unexpected alert policy"));
+        ProcessWriteTracker Active(string name, int minute = 180) => new(name, 101)
+        {
+            WriteBytesPerSec = 3 * MB, Last1MinBytes = minute * MB,
+            Last1HourBytes = minute * MB, TodayTotalBytes = minute * MB
+        };
+        void FileStat(ProcessWriteTracker t, string path, long mb) =>
+            t.WrittenFiles[path] = new FileWriteStat { FilePath = path, TotalBytes = mb * MB };
+
+        string discord = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            @"Discord\app-1.0.1234");
+        var clips = Active("discord_clips", 345);
+        clips.ExecutablePath = Path.Combine(discord, @"modules\discord_clips-1\discord_clips\discord_clips.exe");
+        clips.WriteBytesPerSec = 57 * MB;
+        clips.TodayTotalBytes = clips.Last1HourBytes = 7041 * MB;
+        Expect("Clips.Standard", Check(clips) == null && clips.CurrentStatusText == LocalizationService.T("IntentBadgeRecording"));
+        FileStat(clips, @"D:\clips\clip.webm", 300);
+        Expect("Clips.ETW", Check(clips) == null);
+        FileStat(clips, @"D:\clips\logs\debug.log", 55);
+        FileStat(clips, @"D:\clips\logs\debug.log.1", 55);
+        Expect("Clips.RotatedLogs", Check(clips)?.Severity == AlertSeverity.Warning);
+        var runaway = Active("discord_clips", 1024);
+        runaway.ExecutablePath = clips.ExecutablePath;
+        FileStat(runaway, @"D:\videos\clip.mp4", 1024);
+        Expect("Clips.Extreme", Check(runaway)?.Severity == AlertSeverity.Critical);
+        var other = Active("discord_clips", 400);
+        other.ExecutablePath = @"C:\other\discord_clips.exe";
+        Expect("Clips.UnrelatedPath", Check(other)?.Severity == AlertSeverity.Critical);
+        var client = Active("Discord", 41);
+        client.ExecutablePath = Path.Combine(discord, "Discord.exe");
+        client.Last1HourBytes = 2215 * MB;
+        client.TodayTotalBytes = 5188 * MB;
+        Expect("Discord.Standard", Check(client) == null);
+        FileStat(client, @"C:\Local\Discord-PhoenixData\store\1\cache.sqlite-wal", 200);
+        Expect("Discord.Cache", Check(client) == null);
+        FileStat(client, @"C:\CrashDumps\Discord.dmp", 500);
+        Expect("Discord.Crash", Check(client)?.Severity == AlertSeverity.Critical);
+        var defender = Active("MsMpEng", 280);
+        FileStat(defender, @"C:\ProgramData\Microsoft\Windows Defender\Scans\mpcache-123.bin", 280);
+        Expect("Defender.ScanCache", Check(defender) == null);
+        var sync = Active("CrossDeviceService");
+        FileStat(sync, @"C:\Packages\Phone\TempState\1\remoteSnippingThumbs\test.jpg", 180);
+        Expect("Sync.Thumbnails", Check(sync) == null);
+
+        var idle = Active("game", 0);
+        idle.TodayTotalBytes = idle.Last1HourBytes = 3300 * MB;
+        idle.WriteBytesPerSec = 0;
+        Expect("Idle.NoAlert", Check(idle) == null && idle.CurrentStatus == AlertSeverity.Info);
+        idle.RestoredDailyBytes = idle.TodayTotalBytes;
+        idle.WriteBytesPerSec = idle.Last1HourBytes = idle.Last1MinBytes = 1024;
+        idle.TodayTotalBytes += 2048;
+        Expect("Restart.OldDailyTotal", Check(idle) == null);
+        idle.Last1HourBytes = 600 * MB;
+        idle.TodayTotalBytes += 600 * MB;
+        Expect("Restart.FreshHour", Check(idle)?.AnomalyType == AnomalyType.StealthHourly);
+
+        var app = Active("chat");
+        Expect("Routine.HistoryOnly", Check(app)?.Severity == AlertSeverity.Info && app.AnomalyCountToday == 0);
+        app.TodayTotalBytes += MB;
+        FileStat(app, @"C:\Logs\errors.log", 181);
+        Expect("Routine.RiskBypassesCooldown", Check(app)?.Severity == AlertSeverity.Warning && app.AnomalyCountToday == 1);
+        var database = Active("nordsec-threatprotection-service");
+        FileStat(database, @"C:\ProgramData\NordVPN\protection\data.db.bak", 180);
+        Expect("Database.Backup", Check(database)?.Severity == AlertSeverity.Warning);
+        var trickle = Active("app", 5);
+        trickle.ConsecutiveTrickleMinutes = 15;
+        Expect("Trickle.Initial", Check(trickle)?.Severity == AlertSeverity.Info);
+        trickle.TodayTotalBytes += 80 * MB;
+        trickle.LastAlertTime = DateTime.Now.AddMinutes(-16);
+        Expect("Trickle.Once", Check(trickle) == null);
+        var day = Active("daily", 10);
+        day.TodayTotalBytes = 6000 * MB;
+        Expect("Daily.Initial", Check(day)?.Severity == AlertSeverity.Critical);
+        day.LastAlertTime = DateTime.Now.AddMinutes(-16);
+        day.TodayTotalBytes += MB;
+        Expect("Daily.NoRepeatForTinyWrite", Check(day) == null);
+        day.TodayTotalBytes += 2048 * MB;
+        Expect("Daily.Rearmed", Check(day)?.Severity == AlertSeverity.Critical);
+        cfg.RecordRoutineWarningsOnly = false;
+        Expect("Routine.OptOut", Check(Active("chat"))?.Severity == AlertSeverity.Warning);
+        cfg.EnableSmartFilter = false;
+        cfg.RecordRoutineWarningsOnly = true;
+        Expect("SmartFilter.OptOut", Check(defender)?.Severity == AlertSeverity.Warning);
+        var burst = Active("spike", 45);
+        burst.ConsecutiveBurstSeconds = 8;
+        Expect("Burst.Interrupted", Check(burst) == null && burst.ConsecutiveBurstSeconds == 0);
     }
 }

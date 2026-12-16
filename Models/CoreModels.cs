@@ -40,6 +40,7 @@ public class AppConfig
 
     // Alert & UI behavior
     public bool EnableSmartFilter { get; set; } = true;
+    public bool RecordRoutineWarningsOnly { get; set; } = true;
     public int AlertCooldownMinutes { get; set; } = 15;
     public bool EnableNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;

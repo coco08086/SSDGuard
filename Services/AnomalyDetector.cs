@@ -45,6 +45,7 @@ public class AnomalyDetector
         double last1MinMB = tracker.Last1MinBytes / (1024.0 * 1024.0);
         double last1HourMB = tracker.Last1HourBytes / (1024.0 * 1024.0);
         double todayGB = tracker.TodayTotalBytes / (1024.0 * 1024.0 * 1024.0);
+        double dailyLimit = config.StealthDailyGB * 1024 * 1024 * 1024;
 
         // Track consecutive burst duration
         if (speedMBps >= config.BurstSpeedMBps)
@@ -53,7 +54,7 @@ public class AnomalyDetector
         }
         else
         {
-            tracker.ConsecutiveBurstSeconds = Math.Max(0, tracker.ConsecutiveBurstSeconds - sampleIntervalSeconds);
+            tracker.ConsecutiveBurstSeconds = 0;
         }
 
         // Track sustained background trickle (checked every 60s)
@@ -68,6 +69,7 @@ public class AnomalyDetector
             else
             {
                 tracker.ConsecutiveTrickleMinutes = 0;
+                tracker.TrickleReported = false;
             }
         }
 
@@ -78,6 +80,14 @@ public class AnomalyDetector
             tracker.CurrentStatusText = IsWhitelisted(tracker.ProcessName, config)
                 ? LocalizationService.T("StateWhitelisted")
                 : LocalizationService.T("StateSnoozed");
+            return null;
+        }
+
+        // History and rolling totals can stay above threshold long after the writer stops.
+        if (tracker.WriteBytesPerSec <= 0 && tracker.Last1MinBytes == 0)
+        {
+            tracker.CurrentStatus = AlertSeverity.Info;
+            tracker.CurrentStatusText = LocalizationService.T("StateNormal");
             return null;
         }
 
@@ -98,7 +108,8 @@ public class AnomalyDetector
             severity = last1MinMB >= config.BurstPerMinuteMB * 2.5 ? AlertSeverity.Critical : AlertSeverity.Warning;
             triggerReason = LocalizationService.T("ReasonBurstMin", last1MinMB, config.BurstPerMinuteMB);
         }
-        else if (todayGB >= config.StealthDailyGB)
+        else if (tracker.TodayTotalBytes >= dailyLimit &&
+                 (tracker.RestoredDailyBytes < dailyLimit || tracker.TodayTotalBytes - tracker.RestoredDailyBytes >= dailyLimit))
         {
             triggeredType = AnomalyType.StealthDaily;
             severity = todayGB >= config.StealthDailyGB * 2.5 ? AlertSeverity.Critical : AlertSeverity.Warning;
@@ -150,7 +161,8 @@ public class AnomalyDetector
         var topFiles = tracker.GetTopFiles(8);
         var assessment = WriteIntentClassifier.AssessProcess(
             tracker.ProcessName, tracker.ExecutablePath, topFiles,
-            speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
+            speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes,
+            triggeredType == AnomalyType.BurstSpeed);
 
         if (config.EnableSmartFilter && assessment.ShouldSuppressAlert)
         {
@@ -166,25 +178,52 @@ public class AnomalyDetector
             severity = AlertSeverity.Critical;
         }
 
-        tracker.CurrentStatus = severity;
-        tracker.CurrentStatusText = severity == AlertSeverity.Critical
-            ? LocalizationService.T("StateCritical")
-            : LocalizationService.T("StateAnomaly");
+        if (config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+            severity == AlertSeverity.Warning && !assessment.IsHighRiskAnomaly &&
+            triggeredType != AnomalyType.BurstSpeed)
+        {
+            severity = AlertSeverity.Info;
+        }
 
-        // Cooldown check (re-trigger early only if written bytes doubled since last alert!)
-        if (tracker.LastAlertTime.HasValue)
+        tracker.CurrentStatus = severity;
+        tracker.CurrentStatusText = LocalizationService.T(severity switch
+        {
+            AlertSeverity.Info => "StateRecorded",
+            AlertSeverity.Critical => "StateCritical",
+            _ => "StateAnomaly"
+        });
+
+        // Only fresh writes can generate an event. A silent record must never delay a real warning.
+        if (tracker.WriteBytesPerSec <= 0) return null;
+        bool promoted = tracker.LastAlertSeverity == AlertSeverity.Info && severity != AlertSeverity.Info;
+        if (!promoted && triggeredType == AnomalyType.StealthSustainedTrickle && tracker.TrickleReported)
+            return null;
+
+        if (!promoted && tracker.LastAlertTime.HasValue)
         {
             double minsSinceLast = (now - tracker.LastAlertTime.Value).TotalMinutes;
-            bool doubledSinceLast = tracker.TodayTotalBytes >= Math.Max(tracker.BytesAtLastAlert * 2, tracker.BytesAtLastAlert + 200L * 1024 * 1024);
+            long growth = tracker.TodayTotalBytes - tracker.BytesAtLastAlert;
+            if (growth <= 0) return null;
+            bool doubledSinceLast = growth >= Math.Max(tracker.BytesAtLastAlert, 200L * 1024 * 1024);
             if (minsSinceLast < config.AlertCooldownMinutes && !doubledSinceLast)
-            {
                 return null;
-            }
+
+            // Cooldown expiry alone cannot re-arm an already exceeded cumulative threshold.
+            double repeatMB = triggeredType switch
+            {
+                AnomalyType.StealthDaily => config.StealthDailyGB * 1024,
+                AnomalyType.StealthHourly => config.StealthHourlyMB,
+                _ => 0
+            };
+            if (tracker.BytesAtLastAlert >= repeatMB * 1024 * 1024 && growth < repeatMB * 1024 * 1024)
+                return null;
         }
 
         tracker.LastAlertTime = now;
         tracker.BytesAtLastAlert = tracker.TodayTotalBytes;
-        tracker.AnomalyCountToday++;
+        tracker.LastAlertSeverity = severity;
+        if (triggeredType == AnomalyType.StealthSustainedTrickle) tracker.TrickleReported = true;
+        if (severity != AlertSeverity.Info) tracker.AnomalyCountToday++;
 
         var diagnosis = DiagnosisEngine.Analyze(tracker.ProcessName, tracker.ExecutablePath, topFiles);
         string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown

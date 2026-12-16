@@ -23,14 +23,26 @@ public class AlertListItemView
 {
     private static readonly SolidColorBrush BrushCrit = Freeze(System.Windows.Media.Color.FromRgb(242, 63, 67));
     private static readonly SolidColorBrush BrushWarn = Freeze(System.Windows.Media.Color.FromRgb(240, 178, 50));
+    private static readonly SolidColorBrush BrushInfo = Freeze(System.Windows.Media.Color.FromRgb(185, 217, 193));
     private static SolidColorBrush Freeze(System.Windows.Media.Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 
     public AnomalyAlert Alert { get; init; } = new();
-    public string HeaderLine => $"{(Alert.Severity == AlertSeverity.Critical ? "●" : "▲")} {Alert.ProcessName} — {FormatHelper.FormatAnomalyType(Alert.AnomalyType)}";
+    public string HeaderLine => $"{Marker} {Alert.ProcessName} — {FormatHelper.FormatAnomalyType(Alert.AnomalyType)}";
+    private string Marker => Alert.Severity switch
+    {
+        AlertSeverity.Info => LocalizationService.T("StateRecorded"),
+        AlertSeverity.Critical => "●",
+        _ => "▲"
+    };
     public string TimeText => Alert.Timestamp.ToString("MM/dd HH:mm:ss");
     public string TriggerReason => Alert.TriggerReason;
     public string CategoryText => $"{Alert.Diagnosis.Category} · {Alert.CurrentSpeedMBps:0.0} MB/s";
-    public System.Windows.Media.Brush AccentBrush => Alert.Severity == AlertSeverity.Critical ? BrushCrit : BrushWarn;
+    public System.Windows.Media.Brush AccentBrush => Alert.Severity switch
+    {
+        AlertSeverity.Info => BrushInfo,
+        AlertSeverity.Critical => BrushCrit,
+        _ => BrushWarn
+    };
 }
 
 public partial class MainWindow : Window
@@ -261,6 +273,7 @@ public partial class MainWindow : Window
 
         SecSystemText.Text = LocalizationService.T("SecSystem");
         CfgSmartFilterCheck.Content = LocalizationService.T("CheckSmartFilter");
+        CfgRoutineText.Text = LocalizationService.T("CheckRoutine");
         CfgNotifyCheck.Content = LocalizationService.T("CheckNotify");
         CfgTrayCloseCheck.Content = LocalizationService.T("CheckTrayClose");
         CfgStartMinCheck.Content = LocalizationService.T("CheckStartMin");
@@ -615,13 +628,14 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
-            if (_coordinator.Config.EnableNotifications)
+            if (alert.Severity != AlertSeverity.Info && _coordinator.Config.EnableNotifications)
             {
                 _tray.ShowAnomalyNotification(alert);
             }
 
             RefreshAlertsList(selectFirst: _selectedAlert == null);
-            SetFooterStatus($"{alert.ProcessName} — {alert.TriggerReason}");
+            if (alert.Severity != AlertSeverity.Info)
+                SetFooterStatus($"{alert.ProcessName} — {alert.TriggerReason}");
         });
     }
 
@@ -1047,6 +1061,7 @@ public partial class MainWindow : Window
             CfgCooldownBox.Text = cfg.AlertCooldownMinutes.ToString();
 
             CfgSmartFilterCheck.IsChecked = cfg.EnableSmartFilter;
+            CfgRoutineCheck.IsChecked = cfg.RecordRoutineWarningsOnly;
             CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
@@ -1364,6 +1379,7 @@ public partial class MainWindow : Window
         cfg.SustainedTrickleMinutes = trickleMin;
         cfg.AlertCooldownMinutes = cooldown;
         cfg.EnableSmartFilter = CfgSmartFilterCheck.IsChecked == true;
+        cfg.RecordRoutineWarningsOnly = CfgRoutineCheck.IsChecked == true;
         cfg.EnableNotifications = CfgNotifyCheck.IsChecked == true;
         cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
         cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;

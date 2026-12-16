@@ -71,6 +71,8 @@ public sealed class MonitorCoordinator : IDisposable
             {
                 ExecutablePath = kv.Value.ExecutablePath,
                 TodayTotalBytes = kv.Value.TotalBytes,
+                // A restored daily total is not new activity.
+                RestoredDailyBytes = kv.Value.TotalBytes,
                 AnomalyCountToday = kv.Value.AnomalyCount,
                 IsRunning = false,
                 LastSeen = kv.Value.LastSeen
@@ -418,7 +420,8 @@ public sealed class MonitorCoordinator : IDisposable
         foreach (var alert in newAlerts)
         {
             History.RecentAlerts.Insert(0, alert);
-            if (History.TodayProcesses.TryGetValue(alert.ProcessName.ToLowerInvariant(), out var sum))
+            if (alert.Severity != AlertSeverity.Info &&
+                History.TodayProcesses.TryGetValue(alert.ProcessName.ToLowerInvariant(), out var sum))
             {
                 sum.AnomalyCount++;
             }
@@ -472,7 +475,7 @@ public sealed class MonitorCoordinator : IDisposable
         while (_speedHistoryMBps.Count > SparklinePoints)
             _speedHistoryMBps.Dequeue();
 
-        int todayAlerts = History.RecentAlerts.Count(a => a.Timestamp.Date == DateTime.Today);
+        int todayAlerts = History.RecentAlerts.Count(a => a.Severity != AlertSeverity.Info && a.Timestamp.Date == DateTime.Today);
 
         return new MonitorTickSnapshot
         {
@@ -501,8 +504,12 @@ public sealed class MonitorCoordinator : IDisposable
         foreach (var t in _trackers.Values)
         {
             t.TodayTotalBytes = 0;
+            t.RestoredDailyBytes = 0;
             t.AnomalyCountToday = 0;
             t.BytesAtLastAlert = 0;
+            t.LastAlertTime = null;
+            t.LastAlertSeverity = null;
+            t.TrickleReported = false;
         }
         _historyDirty = true;
     }
