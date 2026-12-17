@@ -37,6 +37,7 @@ public sealed class EtwDiskMonitor : IDisposable
 
     public bool IsRunning { get; private set; }
     public string? LastError { get; private set; }
+    public Func<bool>? ShouldMonitorSsdOnly { get; set; }
 
     public bool TryStart()
     {
@@ -80,8 +81,19 @@ public sealed class EtwDiskMonitor : IDisposable
                 long size = data.TransferSize;
                 if (size <= 0) return;
 
-                string procName = ResolveProcessName(pid, data.ProcessName, out string exePath);
                 string filePath = DevicePathMapper.NormalizePath(data.FileName);
+
+                // Optional SSD-only filter: ignore HDD / USB removable writes when enabled
+                if (ShouldMonitorSsdOnly?.Invoke() == true)
+                {
+                    if (!DiskTopologyService.IsSsdDiskNumber(data.DiskNumber) ||
+                        (!string.IsNullOrEmpty(filePath) && !DiskTopologyService.IsSsdFilePath(filePath)))
+                    {
+                        return;
+                    }
+                }
+
+                string procName = ResolveProcessName(pid, data.ProcessName, out string exePath);
 
                 lock (_batchLock)
                 {

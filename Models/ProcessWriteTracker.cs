@@ -60,6 +60,8 @@ public class ProcessWriteTracker
 
     // Exact file paths written (populated in Admin ETW mode)
     public ConcurrentDictionary<string, FileWriteStat> WrittenFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    // Sliding 5-minute recent bytes per file path so fresh anomalies aren't masked by older normal writes
+    public ConcurrentDictionary<string, Queue<(DateTime Time, long Bytes)>> RecentFileSamples { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public ProcessWriteTracker(string processName, int pid)
     {
@@ -69,18 +71,76 @@ public class ProcessWriteTracker
         if (pid >= 0) ActivePids.Add(pid);
     }
 
-    public List<FileWriteStat> GetTopFiles(int maxCount = 8)
+    public void RecordFileWrite(string filePath, long deltaBytes, long deltaOps, DateTime now)
     {
-        return WrittenFiles.Values
-            .OrderByDescending(f => f.TotalBytes)
-            .Take(maxCount)
-            .Select(f => new FileWriteStat
+        var q = RecentFileSamples.GetOrAdd(filePath, _ => new Queue<(DateTime, long)>());
+        long recentSum = 0;
+        DateTime cutoff = now.AddMinutes(-5);
+        lock (q)
+        {
+            q.Enqueue((now, deltaBytes));
+            while (q.Count > 0 && q.Peek().Time < cutoff)
+                q.Dequeue();
+            foreach (var item in q)
+                recentSum += item.Bytes;
+        }
+
+        WrittenFiles.AddOrUpdate(
+            filePath,
+            _ => new FileWriteStat
+            {
+                FilePath = filePath,
+                TotalBytes = deltaBytes,
+                RecentBytes = recentSum,
+                WriteCount = deltaOps,
+                LastWriteTime = now
+            },
+            (_, existing) =>
+            {
+                existing.TotalBytes += deltaBytes;
+                existing.RecentBytes = recentSum;
+                existing.WriteCount += deltaOps;
+                existing.LastWriteTime = now;
+                return existing;
+            });
+    }
+
+    public List<FileWriteStat> GetTopFiles(int maxCount = 8, bool preferRecent = true)
+    {
+        DateTime cutoff = DateTime.Now.AddMinutes(-5);
+        var items = new List<FileWriteStat>();
+
+        foreach (var f in WrittenFiles.Values)
+        {
+            long recent = 0;
+            if (RecentFileSamples.TryGetValue(f.FilePath, out var q))
+            {
+                lock (q)
+                {
+                    while (q.Count > 0 && q.Peek().Time < cutoff)
+                        q.Dequeue();
+                    foreach (var s in q) recent += s.Bytes;
+                }
+            }
+            else if (f.RecentBytes > 0 && f.LastWriteTime >= cutoff)
+            {
+                recent = f.RecentBytes;
+            }
+
+            items.Add(new FileWriteStat
             {
                 FilePath = f.FilePath,
                 TotalBytes = f.TotalBytes,
+                RecentBytes = recent,
                 WriteCount = f.WriteCount,
                 LastWriteTime = f.LastWriteTime
-            })
+            });
+        }
+
+        return (preferRecent
+                ? items.OrderByDescending(f => f.RecentBytes).ThenByDescending(f => f.TotalBytes)
+                : items.OrderByDescending(f => f.TotalBytes))
+            .Take(maxCount)
             .ToList();
     }
 }

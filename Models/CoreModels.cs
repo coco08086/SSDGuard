@@ -41,11 +41,13 @@ public class AppConfig
     // Alert & UI behavior
     public bool EnableSmartFilter { get; set; } = true;
     public bool RecordRoutineWarningsOnly { get; set; } = true;
+    public bool OnlyMonitorSsd { get; set; } = false;
     public int AlertCooldownMinutes { get; set; } = 15;
     public bool EnableNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool StartWithWindows { get; set; } = false;
+    public bool StartElevatedTask { get; set; } = false;
     public bool CheckUpdatesOnStartup { get; set; } = true;
 
     // Appearance & Custom Background (akry.st atmospheric HUD style)
@@ -84,6 +86,7 @@ public class FileWriteStat
 {
     public string FilePath { get; set; } = string.Empty;
     public long TotalBytes { get; set; }
+    public long RecentBytes { get; set; }
     public long WriteCount { get; set; }
     public DateTime LastWriteTime { get; set; }
     public WriteIntentKind IntentKind { get; set; } = WriteIntentKind.Unknown;

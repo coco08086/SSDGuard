@@ -1,0 +1,60 @@
+name: Build & Release SSDGuard
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore & Publish Release
+        run: |
+          dotnet restore SSDGuard.csproj
+          dotnet publish SSDGuard.csproj -c Release --no-restore -o publish
+
+      - name: Run Automated Self-Test Suite
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\publish\SSDGuard.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:TEMP\ssdguard_selftest_result.txt" -Encoding UTF8
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+
+      - name: Compile Installer & Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "Installer\SSDGuard.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem "Installer\Output\SSDGuard-Setup-*.exe" | Select-Object -First 1
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($setup.Name)" | Set-Content -Path "Installer\Output\SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "Installer\Output\SHA256SUMS.txt"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            Installer/Output/SSDGuard-Setup-*.exe
+            Installer/Output/SHA256SUMS.txt

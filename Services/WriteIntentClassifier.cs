@@ -122,15 +122,17 @@ public static class WriteIntentClassifier
 
         AnnotateFiles(processName ?? string.Empty, topFiles);
 
-        // Compute dominant write intent by weighted bytes across top files
+        // Compute dominant write intent by weighted bytes (preferring recent 5-min bytes when available!)
         WriteIntentKind dominant = WriteIntentKind.Unknown;
-        long totalTrackedBytes = topFiles.Sum(f => f.TotalBytes);
+        bool useRecentWeights = topFiles.Any(f => f.RecentBytes > 0);
+        long WeightOf(FileWriteStat f) => useRecentWeights ? f.RecentBytes : f.TotalBytes;
+        long totalTrackedBytes = topFiles.Sum(WeightOf);
 
         if (totalTrackedBytes > 0)
         {
             dominant = topFiles
                 .GroupBy(f => f.IntentKind)
-                .OrderByDescending(g => g.Sum(x => x.TotalBytes))
+                .OrderByDescending(g => g.Sum(WeightOf))
                 .First().Key;
         }
         else
@@ -150,12 +152,12 @@ public static class WriteIntentClassifier
 
         // Count rotated logs together, even when each individual file is small.
         long riskBytes = topFiles.Where(f => f.IntentKind is WriteIntentKind.CrashDump
-            or WriteIntentKind.LogOrTelemetry or WriteIntentKind.ReplayBuffer).Sum(f => f.TotalBytes);
+            or WriteIntentKind.LogOrTelemetry or WriteIntentKind.ReplayBuffer).Sum(WeightOf);
         bool hasHighRiskPath = riskBytes > 0 && riskBytes >= totalTrackedBytes * 0.25;
 
         bool hasHeavySwap = topFiles.Any(f =>
             f.IntentKind == WriteIntentKind.MemorySwap &&
-            f.TotalBytes >= 512L * 1024 * 1024); // >= 512 MB actual pagefile thrashing
+            Math.Max(f.RecentBytes, f.TotalBytes) >= 512L * 1024 * 1024); // >= 512 MB actual pagefile thrashing
 
         var (_, domLabel, domReason) = Make(dominant);
 

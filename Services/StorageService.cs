@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using SSDGuard.Models;
 
@@ -112,12 +113,53 @@ public class StorageService
         try
         {
             Directory.CreateDirectory(DataDirectory);
-            // Keep at most 150 recent alerts & 30 days of totals so file stays tiny (< 100 KB)
-            if (history.RecentAlerts.Count > 150)
+            // Keep at most 120 recent alerts & 30 days of totals; strip verbose Diagnosis prose
+            // (re-generated live in the active UI language) so history.json stays ultra-slim (< 20 KB)
+            if (history.RecentAlerts.Count > 120)
             {
-                history.RecentAlerts.RemoveRange(150, history.RecentAlerts.Count - 150);
+                history.RecentAlerts.RemoveRange(120, history.RecentAlerts.Count - 120);
             }
-            string json = JsonSerializer.Serialize(history, JsonOptions);
+
+            var slimStore = new HistoryStore
+            {
+                DateKey = history.DateKey,
+                TodayProcesses = history.TodayProcesses,
+                DailyTotalBytesByDate = history.DailyTotalBytesByDate
+                    .OrderByDescending(kv => kv.Key)
+                    .Take(35)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value),
+                RecentAlerts = history.RecentAlerts.Select(a => new AnomalyAlert
+                {
+                    Id = a.Id,
+                    Timestamp = a.Timestamp,
+                    ProcessName = a.ProcessName,
+                    Pid = a.Pid,
+                    ExecutablePath = a.ExecutablePath,
+                    AnomalyType = a.AnomalyType,
+                    Severity = a.Severity,
+                    TriggerReason = a.TriggerReason,
+                    CurrentSpeedMBps = a.CurrentSpeedMBps,
+                    Last1MinMB = a.Last1MinMB,
+                    Last1HourMB = a.Last1HourMB,
+                    TodayTotalMB = a.TodayTotalMB,
+                    Acknowledged = a.Acknowledged,
+                    TopFiles = a.TopFiles.Take(6).Select(f => new FileWriteStat
+                    {
+                        FilePath = f.FilePath,
+                        TotalBytes = f.TotalBytes,
+                        RecentBytes = f.RecentBytes,
+                        WriteCount = f.WriteCount,
+                        LastWriteTime = f.LastWriteTime
+                    }).ToList(),
+                    Diagnosis = new DiagnosisResult
+                    {
+                        Category = a.Diagnosis.Category,
+                        Title = a.Diagnosis.Title
+                    }
+                }).ToList()
+            };
+
+            string json = JsonSerializer.Serialize(slimStore, JsonOptions);
             File.WriteAllText(HistoryPath, json);
         }
         catch

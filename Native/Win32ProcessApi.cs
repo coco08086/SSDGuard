@@ -22,6 +22,9 @@ public static class Win32ProcessApi
 {
     private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     private const uint PROCESS_SUSPEND_RESUME = 0x0800;
+    private const uint PROCESS_SET_INFORMATION = 0x0200;
+    private const int ProcessIoPriority = 33;
+    private const string ElevatedTaskName = "SSDGuard_AutoStart";
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
@@ -40,6 +43,11 @@ public static class Win32ProcessApi
 
     [DllImport("ntdll.dll", SetLastError = false)]
     private static extern int NtResumeProcess(IntPtr processHandle);
+
+    [DllImport("ntdll.dll", SetLastError = false)]
+    private static extern int NtSetInformationProcess(
+        IntPtr processHandle, int processInformationClass,
+        ref int processInformation, int processInformationLength);
 
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool EmptyWorkingSet(IntPtr hProcess);
@@ -154,6 +162,107 @@ public static class Win32ProcessApi
         finally
         {
             CloseHandle(handle);
+        }
+    }
+
+    /// <summary>
+    /// Sets process I/O priority (0 = VeryLow, 2 = Normal) via NtSetInformationProcess(ProcessIoPriority).
+    /// Gently throttles runaway background disk writers without killing or losing data.
+    /// </summary>
+    public static (bool Success, string Message) SetProcessIoPriority(int pid, bool veryLow)
+    {
+        IntPtr handle = OpenProcess(PROCESS_SET_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero)
+            return (false, Services.LocalizationService.T("IoPriorityNoPerm"));
+
+        try
+        {
+            int ioPrio = veryLow ? 0 : 2;
+            int status = NtSetInformationProcess(handle, ProcessIoPriority, ref ioPrio, sizeof(int));
+            if (status == 0)
+            {
+                return (true, veryLow
+                    ? Services.LocalizationService.T("IoPriorityLowered", pid)
+                    : Services.LocalizationService.T("IoPriorityRestored", pid));
+            }
+            return (false, $"I/O Priority failed (NTSTATUS: 0x{status:X8})");
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    public static bool IsElevatedTaskAutoStartEnabled()
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = $"/Query /TN \"{ElevatedTaskName}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            p?.WaitForExit(3000);
+            return p?.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static (bool Success, string Message) SetElevatedTaskAutoStart(bool enabled)
+    {
+        try
+        {
+            if (enabled)
+            {
+                if (!IsRunningAsAdministrator())
+                    return (false, Services.LocalizationService.T("ElevatedAutoStartNeedAdmin"));
+
+                string exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName ?? "";
+                if (string.IsNullOrEmpty(exePath))
+                    return (false, "SSDGuard executable path not found.");
+
+                // Remove HKCU Run key so SSDGuard does not start twice
+                SetAutoStart(false);
+
+                using var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Create /TN \"{ElevatedTaskName}\" /TR \"\\\"{exePath}\\\" --minimized\" /SC ONLOGON /RL HIGHEST /F",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                p?.WaitForExit(5000);
+                return p?.ExitCode == 0
+                    ? (true, Services.LocalizationService.T("ElevatedAutoStartEnabled"))
+                    : (false, $"schtasks failed (ExitCode {p?.ExitCode})");
+            }
+            else
+            {
+                using var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "schtasks.exe",
+                    Arguments = $"/Delete /TN \"{ElevatedTaskName}\" /F",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                p?.WaitForExit(5000);
+                return (true, Services.LocalizationService.T("ElevatedAutoStartDisabled"));
+            }
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
         }
     }
 

@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.4.2" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.0" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -109,6 +109,10 @@
 
                         <RadioButton x:Name="NavLeaderboard" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
                             <TextBlock x:Name="NavLeaderboardText" Text="寫入排行"/>
+                        </RadioButton>
+
+                        <RadioButton x:Name="NavHealth" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
+                            <TextBlock x:Name="NavHealthText" Text="健康與趨勢"/>
                         </RadioButton>
 
                         <RadioButton x:Name="NavSettings" GroupName="MainNav" Style="{StaticResource HudNavItem}" Checked="Nav_Checked">
@@ -316,6 +320,8 @@
                                                     <TextBlock x:Name="InspProcPid" Text=" (PID 0)" FontSize="12" FontFamily="Consolas" Foreground="{StaticResource TextDim}" VerticalAlignment="Bottom" Margin="5,0,0,1"/>
                                                 </StackPanel>
                                                 <TextBlock x:Name="InspProcPath" Text="" FontSize="11" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                                <TextBlock x:Name="InspProcServices" Text="" FontSize="11" Foreground="#B9D9C1" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                                <TextBlock x:Name="InspProcCmdLine" Text="" FontSize="10.5" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
                                                 <TextBlock x:Name="InspProcMetrics" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentMint}" Margin="0,7,0,0"/>
                                             </StackPanel>
                                         </Border>
@@ -323,6 +329,7 @@
                                         <WrapPanel Margin="0,0,0,12">
                                             <Button x:Name="InspOpenExeBtn" Content="開啟程式位置" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspOpenExe_Click"/>
                                             <Button x:Name="InspOpenTargetBtn" Content="開啟寫入目錄" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspOpenTarget_Click"/>
+                                            <Button x:Name="InspLowerIoBtn" Content="降低 I/O 優先權" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspLowerIo_Click"/>
                                             <Button x:Name="InspSuspendBtn" Content="暫停程序" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspSuspend_Click"/>
                                             <Button x:Name="InspKillBtn" Content="終止程序" Style="{StaticResource HudDangerButton}" Margin="0,0,6,6" Click="InspKill_Click"/>
                                             <Button x:Name="InspSnoozeBtn" Content="靜音 1 小時" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspSnooze_Click"/>
@@ -517,7 +524,53 @@
                         </Grid>
                     </Border>
 
-                    <!-- ================= VIEW 3: SETTINGS & APPEARANCE ================= -->
+                    <!-- ================= VIEW 3: SSD HEALTH & DAILY TREND ================= -->
+                    <Grid x:Name="ViewHealth" Grid.Row="1" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.15*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="1.25*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left: Physical Drives & NVMe/SATA SMART Health -->
+                        <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="16">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock x:Name="HealthSmartHeaderText" Text="NVME / SATA SMART" FontSize="10.5" Foreground="{StaticResource AccentMint}" VerticalAlignment="Center"/>
+                                    <Button x:Name="BtnRefreshSmart" Content="重新讀取 SMART" Style="{StaticResource HudButton}" HorizontalAlignment="Right" Click="RefreshSmart_Click"/>
+                                </Grid>
+
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" utils:SmoothScrollBehavior.IsEnabled="True">
+                                    <StackPanel x:Name="SmartDrivesPanel"/>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+
+                        <!-- Right: 14/30-Day Daily Write Volume Trend -->
+                        <Border Grid.Column="2" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="16">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+
+                                <TextBlock x:Name="HealthTrendHeaderText" Grid.Row="0" Text="DAILY TREND" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TrendSummaryText" Grid.Row="1" Text="" FontSize="12" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" Margin="0,0,0,14"/>
+
+                                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" utils:SmoothScrollBehavior.IsEnabled="True">
+                                    <StackPanel x:Name="DailyTrendBarsPanel"/>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- ================= VIEW 4: SETTINGS & APPEARANCE ================= -->
                     <Grid x:Name="ViewSettings" Grid.Row="1" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1.3*"/>
@@ -676,10 +729,12 @@
                                               IsEnabled="{Binding IsChecked, ElementName=CfgSmartFilterCheck}">
                                         <TextBlock x:Name="CfgRoutineText" TextWrapping="Wrap" MaxWidth="310"/>
                                     </CheckBox>
+                                    <CheckBox x:Name="CfgOnlySsdCheck" Content="" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="CfgNotifyCheck" Content="" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="CfgTrayCloseCheck" Content="" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="CfgStartMinCheck" Content="" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="CfgAutoStartCheck" Content="" Margin="0,0,0,16"/>
+                                    <CheckBox x:Name="CfgAutoStartCheck" Content="" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="CfgElevatedAutoStartCheck" Content="" Margin="0,0,0,16"/>
 
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="BtnSaveSettings" Content="" Style="{StaticResource HudAccentButton}" Margin="0,0,10,0" Click="SaveSettings_Click"/>
@@ -754,7 +809,7 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Style="{StaticResource KeycapBorder}">
-                        <TextBlock Text="1-4" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
+                        <TextBlock Text="1-5" FontFamily="Consolas" FontSize="10.5" Foreground="{StaticResource TextCream}"/>
                     </Border>
                     <TextBlock x:Name="KeyTabText" Text="" FontSize="11" Foreground="{StaticResource TextDim}" VerticalAlignment="Center" Margin="0,0,14,0"/>
 

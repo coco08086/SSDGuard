@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +21,7 @@ public class UpdateCheckResult
     public string? InstallerDownloadUrl { get; init; }
     public string? InstallerFileName { get; init; }
     public long InstallerSizeBytes { get; init; }
+    public string? ChecksumDownloadUrl { get; init; }
     public string ReleaseNotes { get; init; } = string.Empty;
     public string? ErrorMessage { get; init; }
 }
@@ -113,18 +115,22 @@ public static class UpdateService
             string? installerUrl = null;
             string? installerName = null;
             long installerSize = 0;
+            string? checksumUrl = null;
 
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 foreach (var asset in assets.EnumerateArray())
                 {
                     string name = asset.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    if (installerUrl == null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     {
                         installerName = name;
                         installerUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
                         installerSize = asset.TryGetProperty("size", out var sz) ? sz.GetInt64() : 0;
-                        break;
+                    }
+                    else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        checksumUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
                     }
                 }
             }
@@ -142,6 +148,7 @@ public static class UpdateService
                 InstallerDownloadUrl = installerUrl,
                 InstallerFileName = installerName,
                 InstallerSizeBytes = installerSize,
+                ChecksumDownloadUrl = checksumUrl,
                 ReleaseNotes = body
             };
         }
@@ -206,12 +213,72 @@ public static class UpdateService
             }
 
             progress?.Report(100);
+            await dst.DisposeAsync();
+
+            // Verify SHA-256 checksum if SHA256SUMS.txt is provided in the GitHub Release
+            if (!string.IsNullOrWhiteSpace(update.ChecksumDownloadUrl))
+            {
+                var (verified, verifyErr) = await VerifySha256Async(targetPath, fileName, update.ChecksumDownloadUrl, ct);
+                if (!verified)
+                {
+                    try { File.Delete(targetPath); } catch { }
+                    return (false, null, verifyErr ?? "SHA-256 checksum mismatch!");
+                }
+            }
+
             return (true, targetPath, null);
         }
         catch (Exception ex)
         {
             return (false, null, ex.Message);
         }
+    }
+
+    public static async Task<(bool Verified, string? Error)> VerifySha256Async(
+        string localFilePath, string expectedFileName, string checksumUrl, CancellationToken ct = default)
+    {
+        try
+        {
+            string sumsContent = await Http.GetStringAsync(checksumUrl, ct);
+            string? expectedHash = ParseExpectedSha256(sumsContent, expectedFileName);
+            if (string.IsNullOrEmpty(expectedHash))
+                return (true, null); // Entry not listed for this file
+
+            string actualHash = ComputeFileSha256(localFilePath);
+            if (string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                return (true, null);
+
+            return (false, $"SHA-256 mismatch (expected {expectedHash[..12]}..., got {actualHash[..12]}...)");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"SHA-256 verification error: {ex.Message}");
+        }
+    }
+
+    public static string ComputeFileSha256(string filePath)
+    {
+        using var stream = File.OpenRead(filePath);
+        byte[] hash = SHA256.HashData(stream);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    public static string? ParseExpectedSha256(string sha256SumsContent, string fileName)
+    {
+        foreach (string rawLine in sha256SumsContent.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line) || line.StartsWith('#')) continue;
+            var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                string hash = parts[0].Trim();
+                string name = parts[^1].Trim().TrimStart('*');
+                if (name.Equals(fileName, StringComparison.OrdinalIgnoreCase) && hash.Length == 64)
+                    return hash;
+            }
+        }
+        return null;
     }
 
     public static bool LaunchInstallerForUpgrade(string installerPath)

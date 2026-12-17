@@ -33,11 +33,17 @@
 - **Atmospheric Dark HUD + Custom Background / 氛圍深色 HUD 與自訂背景**
   - If hovering over controls leaves image fragments, turn on **Settings → Display compatibility mode**. It switches the main window to software rendering immediately and remembers your choice. This may increase CPU use.
   - 若滑鼠移過按鈕仍出現背景殘影，可至「設定與外觀」開啟「顯示相容模式」。主視窗會立即切換為軟體繪製並記住設定，CPU 用量可能增加。
-  - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, 60/120Hz smooth animated mouse-wheel scrolling, keyboard shortcuts (`1-4`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
+  - Minimalist dark slate & sage-mint HUD with left vertical navigation rail, live corner telemetry + sparkline, 60/120Hz smooth animated mouse-wheel scrolling, keyboard shortcuts (`1-5`, `/`, `P`, `T`, `Esc`), and customizable blurred background image & scrim opacity.
 - **6 Languages (Live Switching) / 六國語言即時切換**
   - `繁體中文 (台灣)` · `简体中文` · `English` · `日本語` · `한국어` · `Deutsch`
-- **Built-in GitHub Release Updater / 內建一鍵檢查與安裝更新**
-  - Checks GitHub Releases on demand (left rail, Settings, or Tray menu) and optionally on startup, with one-click installer download and seamless upgrade.
+- **SSD Health & 30-Day Daily Write Trend / SSD 健康度與 30 天寫入趨勢**
+  - Reads real NVMe / SATA SMART health (remaining life %, temperature °C, total written TBW, power-on hours, available spare, estimated remaining years) via Win32 `DeviceIoControl` and plots 30-day daily SSD write totals.
+- **SSD-Only Filter & UAC-Free Admin Auto-Start / 分碟過濾與免 UAC 開機常駐**
+  - Detects NVMe/SATA SSDs vs HDDs/USB drives so non-SSD writes can be excluded; supports Windows Task Scheduler (`Highest Privileges / OnLogon`) for UAC-free Admin ETW startup.
+- **Process Traceability & Gentle I/O Throttling / 程序溯源與溫和降速**
+  - On-demand full Command Line and hosted Windows Service inspection (`svchost.exe`, `node.exe`, etc.), plus one-click **Lower I/O Priority** (`ProcessIoPriority = VeryLow`).
+- **Built-in GitHub Release Updater (SHA-256 Verified) / 內建一鍵檢查與 SHA-256 校驗更新**
+  - Checks GitHub Releases on demand or on startup, verifies `SHA256SUMS.txt` integrity, and performs seamless one-click upgrades.
 - **Near-Zero Self SSD Wear / 工具自身絕不偷寫 SSD**
   - All sliding windows and file statistics stay in RAM; tiny JSON settings/history only flush on change, alert, or every 15 minutes when dirty.
 

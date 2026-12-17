@@ -430,5 +430,26 @@ public static class SelfTestRunner
         var burst = Active("spike", 45);
         burst.ConsecutiveBurstSeconds = 8;
         Expect("Burst.Interrupted", Check(burst) == null && burst.ConsecutiveBurstSeconds == 0);
+
+        // v1.5.0: Recent 5-minute file weighting beats older large normal write
+        cfg.EnableSmartFilter = true;
+        cfg.RecordRoutineWarningsOnly = true;
+        var mixed = Active("mixedapp", 180);
+        mixed.RecordFileWrite(@"C:\Users\u\Downloads\movie.mp4", 1024 * MB, 500, DateTime.Now.AddMinutes(-30));
+        mixed.RecordFileWrite(@"C:\ProgramData\mixedapp\logs\error.log", 200 * MB, 900, DateTime.Now);
+        var mixedAlert = Check(mixed);
+        Expect("RecentFileWeighting.LogBeatsOldDownload", mixedAlert != null && mixedAlert.Severity == AlertSeverity.Warning);
+
+        // v1.5.0: ProcessContextInspector reads own command line cleanly
+        string selfCmd = Native.ProcessContextInspector.TryGetCommandLine(Environment.ProcessId);
+        Expect("ProcessContextInspector.SelfCmdLine", selfCmd.Contains("selftest", StringComparison.OrdinalIgnoreCase));
+
+        // v1.5.0: SHA-256 checksum parser & DiskTopologyService
+        string parsedHash = UpdateService.ParseExpectedSha256(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  SSDGuard-Setup-1.5.0.exe\n",
+            "SSDGuard-Setup-1.5.0.exe") ?? "";
+        Expect("UpdateService.Sha256Parse", parsedHash.Length == 64);
+        var disks = DiskTopologyService.GetDisks(forceRefresh: true);
+        Expect("DiskTopology.NoCrash", disks != null);
     }
 }

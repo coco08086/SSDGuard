@@ -46,6 +46,8 @@ public sealed class MonitorCoordinator : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _loopTask;
     private DateTime _lastPersistTime = DateTime.Now;
+    private DateTime _lastEtwRetryTime = DateTime.MinValue;
+    private bool _etwIntended;
     private bool _historyDirty;
     private bool _disposed;
 
@@ -88,9 +90,12 @@ public sealed class MonitorCoordinator : IDisposable
     {
         if (_cts != null) return;
 
+        _etwMonitor.ShouldMonitorSsdOnly = () => Config.OnlyMonitorSsd;
+
         bool isAdmin = Win32ProcessApi.IsRunningAsAdministrator();
         if (isAdmin)
         {
+            _etwIntended = true;
             if (_etwMonitor.TryStart())
             {
                 ActiveMode = MonitoringMode.AdminEtw;
@@ -154,6 +159,22 @@ public sealed class MonitorCoordinator : IDisposable
             }
         }
 
+        // Self-healing ETW session recovery if interrupted by another profiler/tool
+        if (_etwIntended && !_etwMonitor.IsRunning && (now - _lastEtwRetryTime).TotalSeconds >= 20)
+        {
+            _lastEtwRetryTime = now;
+            if (_etwMonitor.TryStart())
+            {
+                ActiveMode = MonitoringMode.AdminEtw;
+                ModeStatusNote = LocalizationService.T("ModeNoteEtw");
+            }
+            else
+            {
+                ActiveMode = MonitoringMode.StandardIo;
+                ModeStatusNote = LocalizationService.T("ModeNoteFallback", _etwMonitor.LastError ?? "");
+            }
+        }
+
         if (ActiveMode == MonitoringMode.AdminEtw && _etwMonitor.IsRunning)
         {
             var etwBatch = _etwMonitor.DrainBatch();
@@ -211,22 +232,7 @@ public sealed class MonitorCoordinator : IDisposable
 
                     foreach (var f in agg.Files)
                     {
-                        tracker.WrittenFiles.AddOrUpdate(
-                            f.Key,
-                            _ => new FileWriteStat
-                            {
-                                FilePath = f.Key,
-                                TotalBytes = f.Value.Bytes,
-                                WriteCount = f.Value.Ops,
-                                LastWriteTime = now
-                            },
-                            (_, existing) =>
-                            {
-                                existing.TotalBytes += f.Value.Bytes;
-                                existing.WriteCount += f.Value.Ops;
-                                existing.LastWriteTime = now;
-                                return existing;
-                            });
+                        tracker.RecordFileWrite(f.Key, f.Value.Bytes, f.Value.Ops, now);
 
                         // Cap dictionary size per process to keep RAM flat
                         if (tracker.WrittenFiles.Count > 250)
@@ -564,12 +570,32 @@ public sealed class MonitorCoordinator : IDisposable
     private static void TrimWrittenFiles(ProcessWriteTracker tracker)
     {
         var toRemove = tracker.WrittenFiles.Values
-            .OrderBy(f => f.TotalBytes)
+            .OrderBy(f => f.LastWriteTime)
+            .ThenBy(f => f.TotalBytes)
             .Take(80)
             .Select(f => f.FilePath)
             .ToList();
         foreach (var key in toRemove)
+        {
             tracker.WrittenFiles.TryRemove(key, out _);
+            tracker.RecentFileSamples.TryRemove(key, out _);
+        }
+    }
+
+    public Dictionary<string, long> GetDailyHistoryWithToday()
+    {
+        lock (_stateLock)
+        {
+            var dict = new Dictionary<string, long>(History.DailyTotalBytesByDate, StringComparer.Ordinal);
+            long todaySum = 0;
+            foreach (var t in _trackers.Values)
+            {
+                if (!string.Equals(t.ProcessName, "SSDGuard", StringComparison.OrdinalIgnoreCase))
+                    todaySum += t.TodayTotalBytes;
+            }
+            dict[History.DateKey] = todaySum;
+            return dict;
+        }
     }
 
     public void UpdateConfig(AppConfig newConfig)

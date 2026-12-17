@@ -141,7 +141,7 @@ public partial class MainWindow : Window
 
     public void OpenAndCheckForUpdates()
     {
-        ShowAndActivate(3);
+        ShowAndActivate(4);
         _ = RunUpdateCheckAsync(userInitiated: true);
     }
 
@@ -176,6 +176,7 @@ public partial class MainWindow : Window
         NavMonitorText.Text = LocalizationService.T("NavMonitor");
         NavAlertsText.Text = LocalizationService.T("NavAlerts");
         NavLeaderboardText.Text = LocalizationService.T("NavLeaderboard");
+        NavHealthText.Text = LocalizationService.T("NavHealth");
         NavSettingsText.Text = LocalizationService.T("NavSettings");
         ElevateButton.Content = LocalizationService.T("BtnElevate");
         PauseButton.Content = _coordinator.IsPaused ? LocalizationService.T("BtnResume") : LocalizationService.T("BtnPause");
@@ -216,6 +217,7 @@ public partial class MainWindow : Window
         InspectorEmptyHint.Text = LocalizationService.T("InspEmpty");
         InspOpenExeBtn.Content = LocalizationService.T("BtnOpenExe");
         InspOpenTargetBtn.Content = LocalizationService.T("BtnOpenTarget");
+        InspLowerIoBtn.Content = LocalizationService.T("BtnLowerIo");
         InspKillBtn.Content = LocalizationService.T("BtnKill");
         InspSnoozeBtn.Content = LocalizationService.T("BtnSnooze");
         InspWhitelistBtn.Content = LocalizationService.T("BtnWhitelist");
@@ -244,6 +246,11 @@ public partial class MainWindow : Window
         ColRankBar.Header = LocalizationService.T("ColShareBar");
         ColRankAlerts.Header = LocalizationService.T("ColAlertsToday");
         ColRankPath.Header = LocalizationService.T("ColPathHint");
+
+        // Health & Trend View
+        HealthSmartHeaderText.Text = LocalizationService.T("HealthSmartHeader");
+        HealthTrendHeaderText.Text = LocalizationService.T("HealthTrendHeader");
+        BtnRefreshSmart.Content = LocalizationService.T("BtnRefreshSmart");
 
         // Settings View
         SecAppearanceText.Text = LocalizationService.T("SecAppearance");
@@ -276,10 +283,12 @@ public partial class MainWindow : Window
         SecSystemText.Text = LocalizationService.T("SecSystem");
         CfgSmartFilterCheck.Content = LocalizationService.T("CheckSmartFilter");
         CfgRoutineText.Text = LocalizationService.T("CheckRoutine");
+        CfgOnlySsdCheck.Content = LocalizationService.T("CheckOnlySsd");
         CfgNotifyCheck.Content = LocalizationService.T("CheckNotify");
         CfgTrayCloseCheck.Content = LocalizationService.T("CheckTrayClose");
         CfgStartMinCheck.Content = LocalizationService.T("CheckStartMin");
         CfgAutoStartCheck.Content = LocalizationService.T("CheckAutoStart");
+        CfgElevatedAutoStartCheck.Content = LocalizationService.T("CheckElevatedAutoStart");
         BtnSaveSettings.Content = LocalizationService.T("BtnSaveSettings");
         BtnOpenDataDir.Content = LocalizationService.T("BtnOpenDataDir");
 
@@ -324,6 +333,10 @@ public partial class MainWindow : Window
             {
                 RefreshLeaderboard(_latestSnapshot);
             }
+            else if (_currentSectionIndex == 3)
+            {
+                _ = RefreshHealthAndTrendAsync(forceTopologyRefresh: false);
+            }
         }
         else
         {
@@ -367,7 +380,7 @@ public partial class MainWindow : Window
 
     public void ShowAndActivate(int sectionIndex = -1)
     {
-        if (sectionIndex >= 0 && sectionIndex <= 3)
+        if (sectionIndex >= 0 && sectionIndex <= 4)
             SwitchSection(sectionIndex);
 
         if (!IsVisible) Show();
@@ -385,14 +398,21 @@ public partial class MainWindow : Window
         ViewMonitor.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         ViewAlerts.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
         ViewLeaderboard.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
-        ViewSettings.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+        ViewHealth.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
+        ViewSettings.Visibility = index == 4 ? Visibility.Visible : Visibility.Collapsed;
 
         NavMonitor.IsChecked = index == 0;
         NavAlerts.IsChecked = index == 1;
         NavLeaderboard.IsChecked = index == 2;
-        NavSettings.IsChecked = index == 3;
+        NavHealth.IsChecked = index == 3;
+        NavSettings.IsChecked = index == 4;
 
         UpdateSectionTitle(index);
+
+        if (index == 3)
+        {
+            _ = RefreshHealthAndTrendAsync(forceTopologyRefresh: false);
+        }
 
         if (_latestSnapshot != null)
         {
@@ -425,6 +445,10 @@ public partial class MainWindow : Window
                 SectionTitleText.Text = LocalizationService.T("SecTitle2");
                 break;
             case 3:
+                SectionEyebrowText.Text = "HARDWARE TELEMETRY · NVME SMART & 30-DAY WRITE TREND";
+                SectionTitleText.Text = LocalizationService.T("SecTitle4");
+                break;
+            case 4:
                 SectionEyebrowText.Text = "PREFERENCES · LANGUAGE, THEME & THRESHOLDS";
                 SectionTitleText.Text = LocalizationService.T("SecTitle3");
                 break;
@@ -577,6 +601,11 @@ public partial class MainWindow : Window
             case Key.D4:
             case Key.NumPad4:
                 SwitchSection(3);
+                e.Handled = true;
+                break;
+            case Key.D5:
+            case Key.NumPad5:
+                SwitchSection(4);
                 e.Handled = true;
                 break;
             case Key.OemQuestion:
@@ -852,18 +881,52 @@ public partial class MainWindow : Window
         InspProcMetrics.Text = LocalizationService.T("InspMetricsFmt", proc.SpeedDisplay, proc.Last1MinDisplay, proc.Last1HourDisplay, proc.TodayTotalDisplay);
 
         bool isCritical = ProcessActionService.IsCriticalSystemProcess(proc.ProcessName);
+        InspLowerIoBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspSuspendBtn.Content = proc.IsSuspended ? LocalizationService.T("BtnResumeProc") : LocalizationService.T("BtnSuspend");
         InspSuspendBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspKillBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspOpenTargetBtn.IsEnabled = proc.TopFiles.Count > 0;
 
         // Only rebuild diagnosis / countermeasures controls when process, language, or top-file list actually changed!
-        string filesSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{_coordinator.ActiveMode}|{string.Join(";", proc.TopFiles.Select(f => $"{f.FilePath}:{f.TotalBytes}"))}";
-        string diagSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
+        string filesSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{_coordinator.ActiveMode}|{string.Join(";", proc.TopFiles.Select(f => $"{f.FilePath}:{f.TotalBytes}:{f.RecentBytes}"))}";
+        string diagSig = $"{proc.ProcessKey}|{proc.Pid}|{LocalizationService.CurrentLanguage}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
 
         if (!string.Equals(diagSig, _lastInspectorDiagSig, StringComparison.Ordinal))
         {
             _lastInspectorDiagSig = diagSig;
+
+            // On-demand Command Line & Hosted Windows Services inspection (zero background polling overhead!)
+            if (proc.IsRunning && proc.Pid > 4)
+            {
+                string cmdLine = ProcessContextInspector.TryGetCommandLine(proc.Pid);
+                var services = ProcessContextInspector.TryGetHostedServices(proc.Pid);
+
+                if (services.Count > 0)
+                {
+                    InspProcServices.Text = LocalizationService.T("InspServicesLabel") + string.Join(", ", services);
+                    InspProcServices.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    InspProcServices.Visibility = Visibility.Collapsed;
+                }
+
+                if (!string.IsNullOrWhiteSpace(cmdLine))
+                {
+                    InspProcCmdLine.Text = LocalizationService.T("InspCmdLineLabel") + (cmdLine.Length > 260 ? cmdLine[..260] + "…" : cmdLine);
+                    InspProcCmdLine.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    InspProcCmdLine.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                InspProcServices.Visibility = Visibility.Collapsed;
+                InspProcCmdLine.Visibility = Visibility.Collapsed;
+            }
+
             var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
             InspDiagCategory.Text = diag.Category.ToUpperInvariant();
             InspDiagTitle.Text = diag.Title;
@@ -1073,10 +1136,12 @@ public partial class MainWindow : Window
 
             CfgSmartFilterCheck.IsChecked = cfg.EnableSmartFilter;
             CfgRoutineCheck.IsChecked = cfg.RecordRoutineWarningsOnly;
+            CfgOnlySsdCheck.IsChecked = cfg.OnlyMonitorSsd;
             CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
             CfgAutoStartCheck.IsChecked = Win32ProcessApi.IsAutoStartEnabled();
+            CfgElevatedAutoStartCheck.IsChecked = Win32ProcessApi.IsElevatedTaskAutoStartEnabled();
             CfgCheckUpdateStartupCheck.IsChecked = cfg.CheckUpdatesOnStartup;
 
             CfgUseBgCheck.IsChecked = cfg.UseBackgroundImage;
@@ -1119,7 +1184,8 @@ public partial class MainWindow : Window
         if (sender == NavMonitor) SwitchSection(0);
         else if (sender == NavAlerts) SwitchSection(1);
         else if (sender == NavLeaderboard) SwitchSection(2);
-        else if (sender == NavSettings) SwitchSection(3);
+        else if (sender == NavHealth) SwitchSection(3);
+        else if (sender == NavSettings) SwitchSection(4);
     }
 
     private void RenderingMode_Changed(object sender, RoutedEventArgs e)
@@ -1402,10 +1468,12 @@ public partial class MainWindow : Window
         cfg.AlertCooldownMinutes = cooldown;
         cfg.EnableSmartFilter = CfgSmartFilterCheck.IsChecked == true;
         cfg.RecordRoutineWarningsOnly = CfgRoutineCheck.IsChecked == true;
+        cfg.OnlyMonitorSsd = CfgOnlySsdCheck.IsChecked == true;
         cfg.EnableNotifications = CfgNotifyCheck.IsChecked == true;
         cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
         cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;
         cfg.StartWithWindows = CfgAutoStartCheck.IsChecked == true;
+        cfg.StartElevatedTask = CfgElevatedAutoStartCheck.IsChecked == true;
         cfg.CheckUpdatesOnStartup = CfgCheckUpdateStartupCheck.IsChecked == true;
         cfg.UseBackgroundImage = CfgUseBgCheck.IsChecked == true;
         cfg.BackgroundBlurRadius = Math.Round(CfgBlurSlider.Value, 1);
@@ -1413,9 +1481,30 @@ public partial class MainWindow : Window
         cfg.Language = LocalizationService.CurrentLanguage;
 
         _coordinator.UpdateConfig(cfg);
-        var autoStartRes = Win32ProcessApi.SetAutoStart(cfg.StartWithWindows);
 
-        SetFooterStatus(LocalizationService.T("StatusSaved", autoStartRes.Message));
+        string autoStartMsg;
+        if (cfg.StartElevatedTask)
+        {
+            var elevRes = Win32ProcessApi.SetElevatedTaskAutoStart(true);
+            autoStartMsg = elevRes.Message;
+            if (!elevRes.Success)
+            {
+                _isLoadingSettings = true;
+                CfgElevatedAutoStartCheck.IsChecked = false;
+                _isLoadingSettings = false;
+                cfg.StartElevatedTask = false;
+                _coordinator.UpdateConfig(cfg);
+            }
+        }
+        else
+        {
+            if (Win32ProcessApi.IsElevatedTaskAutoStartEnabled())
+                Win32ProcessApi.SetElevatedTaskAutoStart(false);
+            var autoStartRes = Win32ProcessApi.SetAutoStart(cfg.StartWithWindows);
+            autoStartMsg = autoStartRes.Message;
+        }
+
+        SetFooterStatus(LocalizationService.T("StatusSaved", autoStartMsg));
     }
 
     private void OpenDataFolder_Click(object sender, RoutedEventArgs e)
@@ -1605,8 +1694,264 @@ public partial class MainWindow : Window
 
     private void CheckUpdateRail_Click(object sender, RoutedEventArgs e)
     {
-        SwitchSection(3);
+        SwitchSection(4);
         _ = RunUpdateCheckAsync(userInitiated: true);
+    }
+
+    private void InspLowerIo_Click(object sender, RoutedEventArgs e)
+    {
+        var proc = GetSelectedProcess();
+        if (proc == null) return;
+        var res = ProcessActionService.LowerIoPriority(proc.Pid, proc.ProcessName);
+        SetFooterStatus(res.Message);
+    }
+
+    private void RefreshSmart_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RefreshHealthAndTrendAsync(forceTopologyRefresh: true);
+    }
+
+    private async Task RefreshHealthAndTrendAsync(bool forceTopologyRefresh)
+    {
+        BtnRefreshSmart.IsEnabled = false;
+        try
+        {
+            var disks = await Task.Run(() => SmartHealthService.QueryAllDisks(forceTopologyRefresh));
+            var dailyHistory = _coordinator.GetDailyHistoryWithToday();
+            RenderSmartDrives(disks, dailyHistory);
+            RenderDailyTrendBars(dailyHistory);
+        }
+        finally
+        {
+            BtnRefreshSmart.IsEnabled = true;
+        }
+    }
+
+    private void RenderSmartDrives(List<DiskHealthSnapshot> disks, Dictionary<string, long> dailyHistory)
+    {
+        SmartDrivesPanel.Children.Clear();
+
+        double avgDailyBytes = dailyHistory.Count > 0 ? dailyHistory.Values.Average() : 0;
+        double avgDailyTB = avgDailyBytes / 1_000_000_000_000.0;
+
+        foreach (var d in disks)
+        {
+            var card = new Border
+            {
+                Background = BrushFileCardBg,
+                BorderBrush = d.HasCriticalWarning ? BrushDotCrit : d.IsSsd ? BrushMint : BrushTextDim,
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+
+            var stack = new StackPanel();
+
+            // Header: Model + MediaBadge + Drive letters
+            var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleTb = new TextBlock
+            {
+                Text = $"#{d.DiskNumber}  {d.Model}",
+                FontSize = 13.2,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = BrushTextPath,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(titleTb, 0);
+            topGrid.Children.Add(titleTb);
+
+            var badge = new Border
+            {
+                Background = d.IsSsd ? BadgeGreen.Bg : BadgeSlate.Bg,
+                BorderBrush = d.IsSsd ? BadgeGreen.Border : BadgeSlate.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(2),
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            badge.Child = new TextBlock
+            {
+                Text = $"{d.MediaBadge}  ({d.DriveLettersText})",
+                FontSize = 10.5,
+                FontFamily = MonoFont,
+                Foreground = d.IsSsd ? BadgeGreen.Fg : BadgeSlate.Fg
+            };
+            Grid.SetColumn(badge, 1);
+            topGrid.Children.Add(badge);
+            stack.Children.Add(topGrid);
+
+            if (d.TotalCapacityBytes > 0)
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = $"{FormatHelper.FormatBytes(d.FreeSpaceBytes)} free / {FormatHelper.FormatBytes(d.TotalCapacityBytes)}",
+                    FontSize = 11.2,
+                    FontFamily = MonoFont,
+                    Foreground = BrushTextReason,
+                    Margin = new Thickness(0, 0, 0, 6)
+                });
+            }
+
+            if (d.SmartAvailable)
+            {
+                // Health percentage bar
+                if (d.RemainingHealthPercent.HasValue)
+                {
+                    int pct = d.RemainingHealthPercent.Value;
+                    var healthBrush = pct >= 70 ? BrushMint : pct >= 30 ? BrushDotWarn : BrushDotCrit;
+
+                    var barHeader = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+                    barHeader.Children.Add(new TextBlock
+                    {
+                        Text = LocalizationService.T("SmartHealthPct"),
+                        FontSize = 11.2,
+                        Foreground = BrushTextBody
+                    });
+                    barHeader.Children.Add(new TextBlock
+                    {
+                        Text = $"{pct}%",
+                        FontSize = 12,
+                        FontFamily = MonoFont,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = healthBrush,
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Right
+                    });
+                    stack.Children.Add(barHeader);
+
+                    var barTrack = new Grid { Height = 6, Margin = new Thickness(0, 0, 0, 8) };
+                    barTrack.Children.Add(new Border { Background = FreezeBrushArgb(34, 217, 236, 241), CornerRadius = new CornerRadius(1) });
+                    barTrack.Children.Add(new Border
+                    {
+                        Background = healthBrush,
+                        CornerRadius = new CornerRadius(1),
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                        Width = Math.Max(4, pct * 3.2)
+                    });
+                    stack.Children.Add(barTrack);
+                }
+
+                // Metrics grid (Temp / TBW / PowerOn / Spare)
+                var metrics = new WrapPanel();
+                if (d.TemperatureC.HasValue)
+                    AddSmartMetricChip(metrics, LocalizationService.T("SmartTemp"), $"{d.TemperatureC}°C", d.TemperatureC >= 70 ? BrushDotCrit : d.TemperatureC >= 58 ? BrushDotWarn : BrushTextSignal);
+                if (d.TotalWrittenTB.HasValue)
+                    AddSmartMetricChip(metrics, LocalizationService.T("SmartTbw"), $"{d.TotalWrittenTB:0.00} TB", BrushMint);
+                if (d.PowerOnHours.HasValue)
+                    AddSmartMetricChip(metrics, LocalizationService.T("SmartPowerOn"), $"{d.PowerOnHours:N0} h", BrushTextBody);
+                if (d.AvailableSparePercent.HasValue)
+                    AddSmartMetricChip(metrics, LocalizationService.T("SmartSpare"), $"{d.AvailableSparePercent}%", BrushTextBody);
+                stack.Children.Add(metrics);
+
+                // Rough life estimate if we have both written TB, used % > 0, and recent daily average > 0
+                if (d.RemainingHealthPercent.HasValue && d.TotalWrittenTB.HasValue &&
+                    d.RemainingHealthPercent.Value < 100 && d.TotalWrittenTB.Value > 1.0 && avgDailyTB > 0.0005)
+                {
+                    int usedPct = 100 - d.RemainingHealthPercent.Value;
+                    double estTotalTbw = d.TotalWrittenTB.Value * (100.0 / usedPct);
+                    double remainingTB = Math.Max(0, estTotalTbw - d.TotalWrittenTB.Value);
+                    double estYears = Math.Min(99.9, remainingTB / (avgDailyTB * 365.0));
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = LocalizationService.T("SmartEstYears", estYears),
+                        FontSize = 11.2,
+                        Foreground = BrushTextSignal,
+                        Margin = new Thickness(0, 6, 0, 0)
+                    });
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(d.SmartNote))
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = d.SmartNote,
+                    FontSize = 11.2,
+                    Foreground = BrushTextDim,
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
+
+            card.Child = stack;
+            SmartDrivesPanel.Children.Add(card);
+        }
+    }
+
+    private static void AddSmartMetricChip(WrapPanel panel, string label, string value, System.Windows.Media.Brush valBrush)
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 0, 18, 4) };
+        sp.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = BrushTextDim });
+        sp.Children.Add(new TextBlock { Text = value, FontSize = 13, FontFamily = MonoFont, FontWeight = FontWeights.SemiBold, Foreground = valBrush });
+        panel.Children.Add(sp);
+    }
+
+    private void RenderDailyTrendBars(Dictionary<string, long> dailyHistory)
+    {
+        DailyTrendBarsPanel.Children.Clear();
+        var ordered = dailyHistory
+            .OrderByDescending(kv => kv.Key)
+            .Take(30)
+            .ToList();
+
+        if (ordered.Count == 0)
+        {
+            TrendSummaryText.Text = LocalizationService.T("TrendEmpty");
+            return;
+        }
+
+        long maxBytes = Math.Max(1, ordered.Max(kv => kv.Value));
+        long avgBytes = (long)ordered.Average(kv => kv.Value);
+        TrendSummaryText.Text = LocalizationService.T("TrendAvgFmt", FormatHelper.FormatBytes(avgBytes), FormatHelper.FormatBytes(maxBytes));
+
+        foreach (var kv in ordered)
+        {
+            double ratio = (double)kv.Value / maxBytes;
+            bool isSpike = avgBytes > 0 && kv.Value >= avgBytes * 1.8 && kv.Value >= 5L * 1024 * 1024 * 1024;
+            var barBrush = isSpike ? BrushDotWarn : BrushMint;
+
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+
+            var dateTb = new TextBlock
+            {
+                Text = kv.Key,
+                FontSize = 11.5,
+                FontFamily = MonoFont,
+                Foreground = BrushTextReason,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(dateTb, 0);
+            row.Children.Add(dateTb);
+
+            var barHost = new Grid { Height = 10, Margin = new Thickness(8, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            barHost.Children.Add(new Border { Background = FreezeBrushArgb(28, 217, 236, 241), CornerRadius = new CornerRadius(1) });
+            barHost.Children.Add(new Border
+            {
+                Background = barBrush,
+                CornerRadius = new CornerRadius(1),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                Width = Math.Max(4, ratio * 300.0)
+            });
+            Grid.SetColumn(barHost, 1);
+            row.Children.Add(barHost);
+
+            var volTb = new TextBlock
+            {
+                Text = FormatHelper.FormatBytes(kv.Value),
+                FontSize = 11.5,
+                FontFamily = MonoFont,
+                Foreground = isSpike ? BrushDotWarn : BrushTextSignal,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(volTb, 2);
+            row.Children.Add(volTb);
+
+            DailyTrendBarsPanel.Children.Add(row);
+        }
     }
 
     private void CheckUpdateNow_Click(object sender, RoutedEventArgs e)

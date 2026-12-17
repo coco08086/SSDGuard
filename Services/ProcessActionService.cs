@@ -91,6 +91,14 @@ public static class ProcessActionService
             : Win32ProcessApi.SuspendProcess(pid);
     }
 
+    public static (bool Success, string Message) LowerIoPriority(int pid, string processName)
+    {
+        if (pid <= 4 || IsCriticalSystemProcess(processName))
+            return (false, $"「{processName}」屬於 Windows 關鍵系統程序，不建議調整其 I/O 優先權。");
+
+        return Win32ProcessApi.SetProcessIoPriority(pid, veryLow: true);
+    }
+
     public static (bool Success, string Message) TerminateProcess(int pid, string processName)
     {
         if (pid <= 4 || IsCriticalSystemProcess(processName))
