@@ -84,14 +84,9 @@ public sealed class EtwDiskMonitor : IDisposable
                 string filePath = DevicePathMapper.NormalizePath(data.FileName);
 
                 // Optional SSD-only filter: ignore HDD / USB removable writes when enabled
-                if (ShouldMonitorSsdOnly?.Invoke() == true)
-                {
-                    if (!DiskTopologyService.IsSsdDiskNumber(data.DiskNumber) ||
-                        (!string.IsNullOrEmpty(filePath) && !DiskTopologyService.IsSsdFilePath(filePath)))
-                    {
-                        return;
-                    }
-                }
+                if (ShouldMonitorSsdOnly?.Invoke() == true &&
+                    !DiskTopologyService.ShouldIncludeSsdWrite(data.DiskNumber, filePath))
+                    return;
 
                 string procName = ResolveProcessName(pid, data.ProcessName, out string exePath);
 

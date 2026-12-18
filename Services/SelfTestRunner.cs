@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SSDGuard.Models;
@@ -252,6 +253,15 @@ public static class SelfTestRunner
             results.Add(("Backdrop", false, ex.ToString()));
         }
 
+        try
+        {
+            TestDiskTopology(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("DiskTopology", false, ex.ToString()));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;
@@ -444,12 +454,47 @@ public static class SelfTestRunner
         string selfCmd = Native.ProcessContextInspector.TryGetCommandLine(Environment.ProcessId);
         Expect("ProcessContextInspector.SelfCmdLine", selfCmd.Contains("selftest", StringComparison.OrdinalIgnoreCase));
 
-        // v1.5.0: SHA-256 checksum parser & DiskTopologyService
+        // v1.5.0: SHA-256 checksum parser
         string parsedHash = UpdateService.ParseExpectedSha256(
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  SSDGuard-Setup-1.5.0.exe\n",
             "SSDGuard-Setup-1.5.0.exe") ?? "";
         Expect("UpdateService.Sha256Parse", parsedHash.Length == 64);
+    }
+
+    private static void TestDiskTopology(List<(string Name, bool Passed, string Detail)> results)
+    {
+        // Construct raw Windows headers independently of the managed struct layout.
+        void Check(string name, byte bus, byte removable, byte queueing, bool? seek, PhysicalMediaKind expected)
+        {
+            var bytes = new byte[36];
+            bytes[10] = removable;
+            bytes[11] = queueing;
+            bytes[28] = bus;
+            var descriptor = MemoryMarshal.Read<DiskTopologyService.StorageDeviceDescriptor>(bytes);
+            var actual = descriptor.Classify(false, seek, "Test drive");
+            results.Add(($"DiskTopology.{name}", actual == expected, $"expected={expected}, actual={actual}"));
+        }
+        Check("QueuedNVMe", 17, 0, 1, null, PhysicalMediaKind.NvmeSsd);
+        Check("QueuedSATA", 11, 0, 1, false, PhysicalMediaKind.SataSsd);
+        Check("QueuedHDD", 11, 0, 1, true, PhysicalMediaKind.Hdd);
+        Check("Removable", 11, 1, 0, false, PhysicalMediaKind.UsbRemovable);
+        Check("USB", 7, 0, 1, false, PhysicalMediaKind.UsbRemovable);
+        Check("Unknown", 0, 0, 1, null, PhysicalMediaKind.Unknown);
+
         var disks = DiskTopologyService.GetDisks(forceRefresh: true);
-        Expect("DiskTopology.NoCrash", disks != null);
+        bool correct = DiskTopologyService.ShouldIncludeSsdWrite(-1, null);
+        foreach (var disk in disks)
+        {
+            bool expected = disk.MediaKind is not (PhysicalMediaKind.Hdd or PhysicalMediaKind.UsbRemovable);
+            correct &= DiskTopologyService.ShouldIncludeSsdWrite(disk.DiskNumber, null) == expected;
+            foreach (var letter in disk.DriveLetters)
+                correct &= DiskTopologyService.ShouldIncludeSsdWrite(-1, letter + @"\test.bin") == expected;
+            foreach (var other in disks)
+                foreach (var letter in other.DriveLetters)
+                    correct &= DiskTopologyService.ShouldIncludeSsdWrite(disk.DiskNumber, letter + @"\mounted\test.bin") ==
+                        (disk.MediaKind == PhysicalMediaKind.Unknown ? other.IsSsd || other.MediaKind == PhysicalMediaKind.Unknown : expected);
+        }
+        results.Add(("DiskTopology.SsdFilter", correct,
+            string.Join(", ", disks.Select(d => $"Disk {d.DiskNumber} ({string.Join("/", d.DriveLetters)})={d.MediaKind}"))));
     }
 }

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -22,7 +21,7 @@ public class PhysicalDiskInfo
     public int DiskNumber { get; set; }
     public string Model { get; set; } = "Unknown Drive";
     public PhysicalMediaKind MediaKind { get; set; } = PhysicalMediaKind.Unknown;
-    public byte BusType { get; set; }
+    public int BusType { get; set; }
     public bool IsSsd => MediaKind is PhysicalMediaKind.NvmeSsd or PhysicalMediaKind.SataSsd;
     public List<string> DriveLetters { get; } = new();
     public long TotalCapacityBytes { get; set; }
@@ -74,6 +73,37 @@ public static class DiskTopologyService
         public byte AdditionalParameters;
     }
 
+    // Fixed header of winioctl.h STORAGE_DEVICE_DESCRIPTOR. Both BOOLEAN fields
+    // are one byte: RemovableMedia is at byte 10, CommandQueueing at byte 11.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct StorageDeviceDescriptor
+    {
+        public uint Version;
+        public uint Size;
+        public byte DeviceType;
+        public byte DeviceTypeModifier;
+        public byte RemovableMedia;
+        public byte CommandQueueing;
+        public int VendorIdOffset;
+        public int ProductIdOffset;
+        public int ProductRevisionOffset;
+        public int SerialNumberOffset;
+        public int BusType;
+        public uint RawPropertiesLength;
+
+        public readonly PhysicalMediaKind Classify(bool removableHint, bool? incursSeekPenalty, string model)
+        {
+            if (removableHint || RemovableMedia != 0 || BusType is 7 or 12) // USB / SD
+                return PhysicalMediaKind.UsbRemovable;
+            if (BusType == 17) return PhysicalMediaKind.NvmeSsd;
+            if (incursSeekPenalty == true) return PhysicalMediaKind.Hdd;
+            if (incursSeekPenalty == false) return PhysicalMediaKind.SataSsd;
+            if (model.Contains("NVMe", StringComparison.OrdinalIgnoreCase)) return PhysicalMediaKind.NvmeSsd;
+            if (model.Contains("SSD", StringComparison.OrdinalIgnoreCase)) return PhysicalMediaKind.SataSsd;
+            return PhysicalMediaKind.Unknown;
+        }
+    }
+
     private static readonly object _lock = new();
     private static Dictionary<int, PhysicalDiskInfo> _byDiskNumber = new();
     private static Dictionary<string, PhysicalDiskInfo> _byDriveLetter = new(StringComparer.OrdinalIgnoreCase);
@@ -88,45 +118,32 @@ public static class DiskTopologyService
         }
     }
 
-    public static bool IsSsdDiskNumber(int diskNumber)
+    // The physical disk reported by DiskIO takes precedence over the drive letter:
+    // a volume may be mounted under a directory on a different physical disk.
+    public static bool ShouldIncludeSsdWrite(int diskNumber, string? filePath)
     {
-        if (diskNumber < 0) return true; // Unknown disk: don't silently drop
         RefreshIfNeeded(false);
         lock (_lock)
         {
-            if (_byDiskNumber.TryGetValue(diskNumber, out var info))
-            {
-                return info.MediaKind is PhysicalMediaKind.NvmeSsd or PhysicalMediaKind.SataSsd or PhysicalMediaKind.Unknown;
-            }
-            return true;
-        }
-    }
+            if (_byDiskNumber.TryGetValue(diskNumber, out var disk) && disk.MediaKind != PhysicalMediaKind.Unknown)
+                return disk.IsSsd;
 
-    public static bool IsSsdFilePath(string? filePath)
-    {
-        if (string.IsNullOrEmpty(filePath) || filePath.Length < 2 || filePath[1] != ':')
-            return true;
+            if (filePath is { Length: >= 2 } && filePath[1] == ':' &&
+                _byDriveLetter.TryGetValue(filePath[..2], out var volume))
+                return volume.IsSsd || volume.MediaKind == PhysicalMediaKind.Unknown;
 
-        RefreshIfNeeded(false);
-        string driveKey = filePath[..2]; // e.g. "C:"
-        lock (_lock)
-        {
-            if (_byDriveLetter.TryGetValue(driveKey, out var info))
-            {
-                return info.MediaKind is PhysicalMediaKind.NvmeSsd or PhysicalMediaKind.SataSsd or PhysicalMediaKind.Unknown;
-            }
-            return true;
+            return true; // Insufficient information to safely exclude the event.
         }
     }
 
     private static void RefreshIfNeeded(bool force)
     {
-        if (!force && (DateTime.UtcNow - _lastRefresh).TotalMinutes < 5 && _byDiskNumber.Count > 0)
+        if (!force && (DateTime.UtcNow - _lastRefresh).TotalMinutes < 5)
             return;
 
         lock (_lock)
         {
-            if (!force && (DateTime.UtcNow - _lastRefresh).TotalMinutes < 5 && _byDiskNumber.Count > 0)
+            if (!force && (DateTime.UtcNow - _lastRefresh).TotalMinutes < 5)
                 return;
 
             var byNum = new Dictionary<int, PhysicalDiskInfo>();
@@ -220,8 +237,7 @@ public static class DiskTopologyService
 
         try
         {
-            bool removable = isRemovableHint;
-            byte busType = 0;
+            StorageDeviceDescriptor descriptor = default;
 
             // 1. StorageDeviceProperty (PropertyId = 0)
             var query = new STORAGE_PROPERTY_QUERY { PropertyId = 0, QueryType = 0 };
@@ -230,18 +246,14 @@ public static class DiskTopologyService
             try
             {
                 Marshal.StructureToPtr(query, inBuf, false);
-                if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, inBuf, Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(), outBuf, 1024, out int returned, IntPtr.Zero) && returned >= 36)
+                if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, inBuf, Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(), outBuf, 1024, out int returned, IntPtr.Zero)
+                    && returned >= Marshal.SizeOf<StorageDeviceDescriptor>())
                 {
-                    // STORAGE_DEVICE_DESCRIPTOR offsets:
-                    // 12: VendorIdOffset, 16: ProductIdOffset, 28: BusType (byte), 11: RemovableMedia (byte)
-                    removable |= Marshal.ReadByte(outBuf, 11) != 0;
-                    int vendorOff = Marshal.ReadInt32(outBuf, 12);
-                    int productOff = Marshal.ReadInt32(outBuf, 16);
-                    busType = Marshal.ReadByte(outBuf, 28);
-                    info.BusType = busType;
+                    descriptor = Marshal.PtrToStructure<StorageDeviceDescriptor>(outBuf);
+                    info.BusType = descriptor.BusType;
 
-                    string vendor = ReadAnsiString(outBuf, vendorOff, returned);
-                    string product = ReadAnsiString(outBuf, productOff, returned);
+                    string vendor = ReadAnsiString(outBuf, descriptor.VendorIdOffset, returned);
+                    string product = ReadAnsiString(outBuf, descriptor.ProductIdOffset, returned);
                     string combined = $"{vendor} {product}".Trim();
                     if (!string.IsNullOrWhiteSpace(combined))
                         info.Model = combined;
@@ -257,27 +269,7 @@ public static class DiskTopologyService
                     incursSeekPenalty = Marshal.ReadByte(outBuf, 8) != 0;
                 }
 
-                if (removable || busType == 7 /* USB */ || busType == 12 /* SD */)
-                {
-                    info.MediaKind = PhysicalMediaKind.UsbRemovable;
-                }
-                else if (busType == 17 /* NVMe */)
-                {
-                    info.MediaKind = PhysicalMediaKind.NvmeSsd;
-                }
-                else if (incursSeekPenalty == false)
-                {
-                    info.MediaKind = PhysicalMediaKind.SataSsd;
-                }
-                else if (incursSeekPenalty == true)
-                {
-                    info.MediaKind = PhysicalMediaKind.Hdd;
-                }
-                else if (info.Model.Contains("SSD", StringComparison.OrdinalIgnoreCase) ||
-                         info.Model.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
-                {
-                    info.MediaKind = PhysicalMediaKind.NvmeSsd;
-                }
+                info.MediaKind = descriptor.Classify(isRemovableHint, incursSeekPenalty, info.Model);
             }
             finally
             {
