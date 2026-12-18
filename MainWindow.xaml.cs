@@ -80,7 +80,7 @@ public partial class MainWindow : Window
     private readonly Action _exitAppAction;
 
     // Persistent ObservableCollections bound ONCE to DataGrids (zero visual-tree rebuild stutter!)
-    private readonly ObservableCollection<ProcessRowModel> _processRows = new();
+    private ObservableCollection<ProcessRowModel> _processRows = new();
     private readonly ObservableCollection<LeaderboardRowModel> _leaderboardRows = new();
 
     private MonitorTickSnapshot? _latestSnapshot;
@@ -754,12 +754,23 @@ public partial class MainWindow : Window
             _ => filtered.OrderByDescending(p => p.WriteBytesPerSec).ThenByDescending(p => p.Last1MinBytes).ThenByDescending(p => p.TodayTotalBytes)
         };
 
-        var target = filtered.Take(80).ToList();
+        var target = filtered.ToList();
 
         _isUpdatingGridSelection = true;
         try
         {
-            // Fast in-place sync of ObservableCollection<ProcessRowModel>: zero row destruction!
+            // Publish the first scan as a single collection, then update existing rows in place.
+            if (_processRows.Count == 0 && target.Count > 0)
+            {
+                _processRows = new ObservableCollection<ProcessRowModel>(target.Select(p => new ProcessRowModel(p)));
+                ProcessGrid.ItemsSource = _processRows;
+            }
+            else
+            {
+                var keys = target.Select(p => p.ProcessKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                for (int i = _processRows.Count - 1; i >= 0; i--)
+                    if (!keys.Contains(_processRows[i].ProcessKey)) _processRows.RemoveAt(i);
+            }
             for (int i = 0; i < target.Count; i++)
             {
                 var snapItem = target[i];
@@ -797,11 +808,6 @@ public partial class MainWindow : Window
                 {
                     _processRows.Add(new ProcessRowModel(snapItem));
                 }
-            }
-
-            while (_processRows.Count > target.Count)
-            {
-                _processRows.RemoveAt(_processRows.Count - 1);
             }
 
             if (!string.IsNullOrEmpty(_selectedProcessKey))

@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.1" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.2" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -254,7 +254,10 @@
                                     <CheckBox x:Name="HideZeroSpeedCheck" Grid.Column="2" Content="僅看活躍" IsChecked="False" Checked="FilterCheck_Changed" Unchecked="FilterCheck_Changed"/>
                                 </Grid>
 
-                                <DataGrid x:Name="ProcessGrid" Grid.Row="1" ScrollViewer.CanContentScroll="False" utils:SmoothScrollBehavior.IsEnabled="True" SelectionChanged="ProcessGrid_SelectionChanged">
+                                <DataGrid x:Name="ProcessGrid" Grid.Row="1" ScrollViewer.CanContentScroll="True"
+                                          EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                          VirtualizingPanel.ScrollUnit="Pixel" utils:SmoothScrollBehavior.IsEnabled="True"
+                                          SelectionChanged="ProcessGrid_SelectionChanged">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn x:Name="ColProcName" Header="程式名稱" Binding="{Binding ProcessName}" Width="142"/>
                                         <DataGridTextColumn x:Name="ColProcPid" Header="PID" Binding="{Binding Pid}" Width="58">

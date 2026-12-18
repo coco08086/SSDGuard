@@ -10,7 +10,7 @@ namespace SSDGuard.Models;
 
 /// <summary>
 /// Bindable INotifyPropertyChanged row model for ProcessGrid.
-/// Updating properties in-place avoids tearing down and rebuilding WPF DataGrid visual trees every 2 seconds.
+/// Updating properties in-place avoids rebuilding WPF DataGrid visual trees every second.
 /// </summary>
 public sealed class ProcessRowModel : INotifyPropertyChanged
 {

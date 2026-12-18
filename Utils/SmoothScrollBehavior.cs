@@ -97,8 +97,9 @@ public static class SmoothScrollBehavior
         var sv = FindScrollViewer(sender as DependencyObject);
         if (sv == null || sv.ScrollableHeight <= 0) return;
 
-        // Ensure smooth pixel scrolling if CanContentScroll was left on
-        if (sv.CanContentScroll)
+        // Virtualizing panels already support pixel scrolling. Keep their scrolling delegate.
+        if (sv.CanContentScroll && !(sender is ItemsControl items &&
+            VirtualizingPanel.GetScrollUnit(items) == ScrollUnit.Pixel))
         {
             sv.CanContentScroll = false;
         }

@@ -30,8 +30,8 @@ public class MonitorTickSnapshot
 /// </summary>
 public sealed class MonitorCoordinator : IDisposable
 {
-    private const int SampleIntervalSeconds = 2;
-    private const int SparklinePoints = 60; // last 2 minutes
+    private const int SampleIntervalSeconds = 1;
+    private const int SparklinePoints = 120 / SampleIntervalSeconds;
 
     private readonly StorageService _storage;
     private readonly StandardIoMonitor _standardMonitor = new();
@@ -403,7 +403,7 @@ public sealed class MonitorCoordinator : IDisposable
         DateTime cutoff1Hour = now.AddHours(-1);
         DateTime cutoff1Min = now.AddMinutes(-1);
 
-        while (tracker.Samples.Count > 0 && tracker.Samples.Peek().Timestamp < cutoff1Hour)
+        while (tracker.Samples.Count > 0 && tracker.Samples.Peek().Timestamp <= cutoff1Hour)
         {
             tracker.Samples.Dequeue();
         }
@@ -413,7 +413,7 @@ public sealed class MonitorCoordinator : IDisposable
         foreach (var s in tracker.Samples)
         {
             sum1Hour += s.DeltaBytes;
-            if (s.Timestamp >= cutoff1Min)
+            if (s.Timestamp > cutoff1Min)
                 sum1Min += s.DeltaBytes;
         }
 
@@ -449,10 +449,10 @@ public sealed class MonitorCoordinator : IDisposable
             last1HourTotal += t.Last1HourBytes;
             if (t.IsRunning) activeCount++;
 
-            // Only show processes that have written something OR are currently active with write activity
-            if (t.TodayTotalBytes > 0 || t.WriteBytesPerSec > 0 || t.Last1HourBytes > 0 || t.IsSuspended)
+            // Show running processes from the baseline scan, before their first write.
+            if (t.IsRunning || t.TodayTotalBytes > 0 || t.WriteBytesPerSec > 0 || t.Last1HourBytes > 0 || t.IsSuspended)
             {
-                var topFiles = t.GetTopFiles(8);
+                var topFiles = t.WrittenFiles.IsEmpty ? new List<FileWriteStat>() : t.GetTopFiles(8);
                 views.Add(new ProcessSnapshotView
                 {
                     ProcessKey = t.ProcessKey,
@@ -469,8 +469,8 @@ public sealed class MonitorCoordinator : IDisposable
                     Last1HourBytes = t.Last1HourBytes,
                     TodayTotalBytes = t.TodayTotalBytes,
                     AnomalyCountToday = t.AnomalyCountToday,
-                    Status = t.CurrentStatus,
-                    StatusText = t.CurrentStatusText,
+                    Status = t.TodayTotalBytes == 0 && t.Last1HourBytes == 0 ? AlertSeverity.Info : t.CurrentStatus,
+                    StatusText = t.TodayTotalBytes == 0 && t.Last1HourBytes == 0 ? LocalizationService.T("StateNormal") : t.CurrentStatusText,
                     TopFilePath = topFiles.Count > 0 ? topFiles[0].FilePath : string.Empty,
                     TopFiles = topFiles
                 });
