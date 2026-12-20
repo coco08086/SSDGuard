@@ -2,7 +2,7 @@
 
 #define MyAppName "SSDGuard"
 #define MyAppDisplayName "SSDGuard — SSD 異常寫入即時守衛"
-#define MyAppVersion "1.6.1"
+#define MyAppVersion "1.6.2"
 #define MyAppPublisher "SSDGuard"
 #define MyAppExeName "SSDGuard.exe"
 
