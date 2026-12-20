@@ -15,7 +15,8 @@
 
 - **Dual-Mode Monitoring Engine / 雙模式監控引擎**
   - **Standard Mode (No Admin Required)**: Per-process real-time write speed, 1-minute, 1-hour, and daily totals via Win32 `GetProcessIoCounters`.
-  - **Admin Deep Mode (Kernel ETW)**: Tracks **true physical disk writes (`DiskIO`)**, **exact file paths (`FileIO`)** (normalized to `C:\...`), and kernel/driver writes (`System PID 4`). Switchable with one click.
+  - **Admin Deep Mode (Kernel ETW)**: Tracks **OS-level disk writes (`DiskIO`)**, **file paths when available (`FileIO`)** (normalized to `C:\...`), and kernel/driver writes (`System PID 4`). Switchable with one click.
+  - 管理員模式會在程序詳情顯示本次監控推估歸屬的延遲寫入量，已包含在寫入統計內。若 90 秒內有不同程序寫入同一路徑或檔案鍵，無法可靠判定的延遲寫入會保留原始系統歸屬。DiskIO 統計不代表 SSD 內部 NAND 寫入量。
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
   - Fresh writes only. Hourly and daily repeats need another threshold's worth of data after the previous alert. One continuous trickle generates one event unless risk increases. Cooldown, early escalation on doubled volume, whitelist and 1-hour snooze are supported.
@@ -23,6 +24,7 @@
   - Disabled by default (`0% CPU / 0% GPU / 0 MB VRAM`). Only when you toggle Local AI **ON** in Settings does SSDGuard automatically download the compact **SSDGuard-BehaviorNet v1** (`ONNX MLP 24→64→32→5, FP32 · 15.5 KB`, SHA-256 verified) from GitHub Releases — no Ollama or cloud service required.
   - Clearly shows the active model name, architecture, hardware backend, and estimated/measured performance footprint (`GPU < 0.1% / ~15–35 MB VRAM` or `CPU < 0.1% / 0% GPU / ~10–18 MB RAM`), plus one-click local model cache deletion.
   - Paired with offline Authenticode signature verification (`WinVerifyTrust`) and an online Welford personal habit baseline to classify active writers into 5 categories: **Normal Install/Update**, **Game Required Write** (Steam, Apex Legends, VRChat, Shader Cache), **Normal System/Cache**, **Abnormal SSD Wear**, and **Suspicious/Malicious**.
+  - 模型分數未經真實工作負載校準。低於 75% 顯示「證據不足」。可疑寫入須同時達 85%、確認未簽章，且近期樣本包含至少 4 個個人文件或 2 個暫存目錄執行檔／腳本，才可由 AI 升級警報。未達一般門檻時另需近一分鐘寫入至少 5 MB。這些是保守的初始門檻，可能漏掉小量寫入。遊戲與安裝分類不再單獨取消警報，原有智慧過濾規則仍適用。
   - Live **Hardware Acceleration Priority** selector: `Auto (GPU → NPU → CPU)`, `GPU Preferred (DirectML)`, `NPU Preferred (DirectML → GPU → CPU)`, or `CPU Only` (zero GPU usage while gaming).
 - **Smart Write-Intent Classifier & Noise Filter / 智慧寫入意圖判斷與降噪**
   - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).

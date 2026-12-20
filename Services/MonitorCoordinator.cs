@@ -216,15 +216,16 @@ public sealed class MonitorCoordinator : IDisposable
                 }
 
                 // Apply ETW disk write deltas (grouped by process name)
-                var deltaByKey = new Dictionary<string, (long Bytes, long Ops, int Pid, string Name, string Path, Dictionary<string, (long Bytes, long Ops)> Files)>(StringComparer.OrdinalIgnoreCase);
+                var deltaByKey = new Dictionary<string, (long Bytes, long Inferred, long Ops, int Pid, string Name, string Path, Dictionary<string, (long Bytes, long Ops)> Files)>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in etwBatch.Values)
                 {
                     string key = item.ProcessName.ToLowerInvariant();
                     if (!deltaByKey.TryGetValue(key, out var agg))
                     {
-                        agg = (0, 0, item.Pid, item.ProcessName, item.ExecutablePath, new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase));
+                        agg = (0, 0, 0, item.Pid, item.ProcessName, item.ExecutablePath, new Dictionary<string, (long, long)>(StringComparer.OrdinalIgnoreCase));
                     }
                     agg.Bytes += item.DeltaBytes;
+                    agg.Inferred += item.InferredBytes;
                     agg.Ops += item.DeltaOps;
                     if (string.IsNullOrEmpty(agg.Path) && !string.IsNullOrEmpty(item.ExecutablePath))
                         agg.Path = item.ExecutablePath;
@@ -246,6 +247,7 @@ public sealed class MonitorCoordinator : IDisposable
                     if (agg.Pid >= 0) tracker.LatestPid = agg.Pid;
                     if (agg.Pid == 4) tracker.IsRunning = true;
 
+                    tracker.InferredBytes += agg.Inferred;
                     foreach (var f in agg.Files)
                     {
                         tracker.RecordFileWrite(f.Key, f.Value.Bytes, f.Value.Ops, now);
@@ -517,6 +519,7 @@ public sealed class MonitorCoordinator : IDisposable
                     WriteOpsPerSec = t.WriteOpsPerSec,
                     Last1MinBytes = t.Last1MinBytes,
                     Last1HourBytes = t.Last1HourBytes,
+                    InferredBytes = t.InferredBytes,
                     TodayTotalBytes = t.TodayTotalBytes,
                     AnomalyCountToday = t.AnomalyCountToday,
                     Status = t.TodayTotalBytes == 0 && t.Last1HourBytes == 0 ? AlertSeverity.Info : t.CurrentStatus,

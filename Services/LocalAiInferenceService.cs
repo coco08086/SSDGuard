@@ -245,15 +245,15 @@ public sealed class LocalAiInferenceService : IDisposable
     {
         if (!IsEnabled || !IsLoaded) return null;
 
-        var (features, sig, habitScore) = AiFeatureExtractor.Extract(
+        var (features, sig, habitScore, docs, drops) = AiFeatureExtractor.Extract(
             processName, executablePath, files,
             speedMBps, writeOpsPerSec, last1MinMB, last1HourMB, todayGB,
             consecutiveTrickleMinutes, history, signatureOverride);
 
-        return EvaluateFeatures(features, sig, habitScore);
+        return EvaluateFeatures(features, sig, habitScore, docs, drops);
     }
 
-    public AiAssessment? EvaluateFeatures(float[] features, SignatureInfo sig, float habitScore)
+    public AiAssessment? EvaluateFeatures(float[] features, SignatureInfo sig, float habitScore, int docs = 0, int drops = 0)
     {
         if (features.Length != AiFeatureExtractor.FeatureCount)
             return null;
@@ -298,6 +298,8 @@ public sealed class LocalAiInferenceService : IDisposable
                 return new AiAssessment
                 {
                     PredictedClass = (AiBehaviorClass)bestIdx,
+                    RecentDocumentCount = docs,
+                    RecentTempExecutableCount = drops,
                     Confidence = bestProb,
                     Probabilities = probs,
                     HabitAnomalyScore = habitScore,

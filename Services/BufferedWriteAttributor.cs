@@ -3,7 +3,8 @@ using System.Collections.Concurrent;
 
 namespace SSDGuard.Services;
 
-public readonly record struct AttributedWriter(int Pid, string ProcessName, string ExecutablePath, long TimestampTicks);
+public readonly record struct AttributedWriter(int Pid, string ProcessName, string ExecutablePath, long TimestampTicks,
+    string FilePath, long ConflictUntil = 0);
 
 /// <summary>
 /// Correlates user-mode FileIOWrite events (where the real calling PID is known)
@@ -37,16 +38,31 @@ public sealed class BufferedWriteAttributor
         if (IsProtectedKernelPath(normalizedPath)) return;
 
         long nowTicks = nowTicksOverride ?? DateTime.UtcNow.Ticks;
-        var entry = new AttributedWriter(pid, processName, executablePath ?? string.Empty, nowTicks);
+        var entry = new AttributedWriter(pid, processName, executablePath ?? string.Empty, nowTicks, normalizedPath);
 
         if (fileKey != 0)
-            _byFileKey[fileKey] = entry;
+            Remember(_byFileKey, fileKey, entry);
 
         if (!string.IsNullOrEmpty(normalizedPath))
-            _byPath[normalizedPath] = entry;
+            Remember(_byPath, normalizedPath, entry);
 
         if (_byFileKey.Count > MaxEntries || _byPath.Count > MaxEntries)
             PruneExpired(nowTicks);
+    }
+
+    // A flush can contain bytes from multiple writers. Keep the previous
+    // writer's expiry even if the newest PID writes again before the flush.
+    private void Remember<TKey>(ConcurrentDictionary<TKey, AttributedWriter> index,
+        TKey key, AttributedWriter entry) where TKey : notnull
+    {
+        index.AddOrUpdate(key, static (_, state) => state.Entry, static (_, old, state) =>
+        {
+            var next = state.Entry;
+            long until = old.ConflictUntil;
+            if (old.Pid != next.Pid || old.ProcessName != next.ProcessName)
+                until = Math.Max(until, old.TimestampTicks + state.Ttl);
+            return next with { ConflictUntil = until };
+        }, (Entry: entry, Ttl: _ttlTicks));
     }
 
     public bool TryResolveFlushedWriter(
@@ -64,27 +80,25 @@ public sealed class BufferedWriteAttributor
 
         long nowTicks = nowTicksOverride ?? DateTime.UtcNow.Ticks;
 
-        if (fileKey != 0 && _byFileKey.TryGetValue(fileKey, out var byKey))
-        {
-            if (nowTicks - byKey.TimestampTicks <= _ttlTicks)
-            {
-                writer = byKey;
-                return true;
-            }
-            _byFileKey.TryRemove(fileKey, out _);
-        }
+        AttributedWriter byKey = default, byPath = default;
+        bool hasKey = fileKey != 0 && _byFileKey.TryGetValue(fileKey, out byKey)
+            && nowTicks - byKey.TimestampTicks <= _ttlTicks;
+        bool hasPath = !string.IsNullOrEmpty(normalizedPath) && _byPath.TryGetValue(normalizedPath, out byPath)
+            && nowTicks - byPath.TimestampTicks <= _ttlTicks;
+        if (!hasKey && !hasPath) return false;
+        if (hasKey && !string.IsNullOrEmpty(normalizedPath) && !string.IsNullOrEmpty(byKey.FilePath)
+            && !StringComparer.OrdinalIgnoreCase.Equals(byKey.FilePath, normalizedPath)) return false;
 
-        if (!string.IsNullOrEmpty(normalizedPath) && _byPath.TryGetValue(normalizedPath, out var byPath))
-        {
-            if (nowTicks - byPath.TimestampTicks <= _ttlTicks)
-            {
-                writer = byPath;
-                return true;
-            }
-            _byPath.TryRemove(normalizedPath, out _);
-        }
+        // A key-only flush can still refer to a shared path.
+        if (!hasPath && hasKey && !string.IsNullOrEmpty(byKey.FilePath))
+            hasPath = _byPath.TryGetValue(byKey.FilePath, out byPath)
+                && nowTicks - byPath.TimestampTicks <= _ttlTicks;
+        if (hasKey && hasPath && byKey.Pid != byPath.Pid) return false;
+        if ((hasKey && ((byKey.ConflictUntil != 0 && byKey.ConflictUntil >= nowTicks) || byKey.TimestampTicks > nowTicks))
+            || (hasPath && ((byPath.ConflictUntil != 0 && byPath.ConflictUntil >= nowTicks) || byPath.TimestampTicks > nowTicks))) return false;
 
-        return false;
+        writer = hasKey ? byKey : byPath;
+        return true;
     }
 
     public void RemoveByPid(int pid)

@@ -47,6 +47,15 @@ public class AiAssessment
 {
     public AiBehaviorClass PredictedClass { get; init; }
     public float Confidence { get; init; }
+    public int RecentDocumentCount { get; init; }
+    public int RecentTempExecutableCount { get; init; }
+    // Conservative policy thresholds, not calibrated probabilities.
+    public bool HasRiskEvidence => RecentDocumentCount >= 4 || RecentTempExecutableCount >= 2;
+    public bool IsUncertain => !float.IsFinite(Confidence) || Confidence < 0.75f ||
+        (PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
+         (Confidence < 0.85f || !HasRiskEvidence || SignatureTrust != "Unsigned"));
+    public bool CanEscalate => PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
+        !IsUncertain;
     public float[] Probabilities { get; init; } = new float[5];
     public float HabitAnomalyScore { get; init; }
     public string SignatureTrust { get; init; } = string.Empty;

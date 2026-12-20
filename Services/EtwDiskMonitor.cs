@@ -15,6 +15,7 @@ public class EtwWriteBatchItem
     public int Pid { get; set; }
     public string ProcessName { get; set; } = string.Empty;
     public string ExecutablePath { get; set; } = string.Empty;
+    public long InferredBytes { get; set; }
     public long DeltaBytes { get; set; }
     public long DeltaOps { get; set; }
     public Dictionary<string, (long Bytes, long Ops)> FileDeltas { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -107,9 +108,11 @@ public sealed class EtwDiskMonitor : IDisposable
 
                 string procName;
                 string exePath;
+                bool inferred = false;
                 if (pid <= 4 && _attributor.TryResolveFlushedWriter(pid, data.FileKey, filePath, out var attributed))
                 {
                     if (attributed.Pid == _selfPid) return;
+                    inferred = true;
                     pid = attributed.Pid;
                     procName = attributed.ProcessName;
                     exePath = attributed.ExecutablePath;
@@ -133,6 +136,7 @@ public sealed class EtwDiskMonitor : IDisposable
                     }
 
                     item.DeltaBytes += size;
+                    if (inferred) item.InferredBytes += size;
                     item.DeltaOps += 1;
 
                     if (!string.IsNullOrEmpty(filePath))

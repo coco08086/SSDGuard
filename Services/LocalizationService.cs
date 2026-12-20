@@ -152,6 +152,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · 主要被寫入的檔案（前 8 筆）",
             ["FilesNoneEtw"] = "此程序目前尚無記錄到具體檔案寫入（或為歷史累計）。",
             ["FilesNeedAdmin"] = "目前為「一般模式」，無法抓出確切檔案路徑。點選左下角「↑ 切換管理員深度模式」即可顯示確切被寫入的檔案。",
+            ["AiUncertain"] = "證據不足",
+            ["InferredFmt"] = "本次監控推估歸屬的延遲寫入 · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1} 次寫入",
 
             ["AlertsHeader"] = "異常寫入事件紀錄（爆發 / 慢速偷寫）",
@@ -463,6 +465,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · 主要被写入的文件（前 8 项）",
             ["FilesNoneEtw"] = "该进程目前尚无记录到具体文件写入（或为历史累计）。",
             ["FilesNeedAdmin"] = "当前为「普通模式」，无法获取确切文件路径。点击左下角「↑ 切换管理员深度模式」即可查看正在被写入的文件。",
+            ["AiUncertain"] = "证据不足",
+            ["InferredFmt"] = "本次监控推测归属的延迟写入 · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1} 次写入",
 
             ["AlertsHeader"] = "异常写入事件记录（突发 / 慢速偷写）",
@@ -774,6 +778,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · TOP WRITTEN PATHS (TOP 8)",
             ["FilesNoneEtw"] = "No specific file writes recorded for this process yet.",
             ["FilesNeedAdmin"] = "Standard Mode cannot resolve exact file paths. Click '↑ Switch to Admin ETW' on the bottom-left rail to see exact written files.",
+            ["AiUncertain"] = "Insufficient evidence",
+            ["InferredFmt"] = "Inferred buffered writes this session · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1} writes",
 
             ["AlertsHeader"] = "Detected Write Anomalies (Burst & Stealth)",
@@ -1085,6 +1091,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · 主な書き込みファイル（上位 8 件）",
             ["FilesNoneEtw"] = "このプロセスの具体的なファイル書き込みはまだ記録されていません。",
             ["FilesNeedAdmin"] = "通常モードでは正確なファイルパスを取得できません。左下の「↑ 管理者 ETW モードへ切替」で特定できます。",
+            ["AiUncertain"] = "判断材料不足",
+            ["InferredFmt"] = "今回の遅延書き込み（推定） · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1} 回書き込み",
 
             ["AlertsHeader"] = "異常書き込み履歴（バースト / 長時間ステルス）",
@@ -1396,6 +1404,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · 주요 쓰기 파일 (상위 8개)",
             ["FilesNoneEtw"] = "이 프로세스에 대해 아직 기록된 파일 쓰기가 없습니다.",
             ["FilesNeedAdmin"] = "일반 모드에서는 정확한 파일 경로를 표시할 수 없습니다. 좌측 하단 '↑ 관리자 ETW 모드 전환'을 클릭하세요.",
+            ["AiUncertain"] = "근거 부족",
+            ["InferredFmt"] = "이번 세션의 지연 쓰기 추정량 · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1}회 쓰기",
 
             ["AlertsHeader"] = "이상 쓰기 기록 (급증 / 장시간 백그라운드)",
@@ -1707,6 +1717,8 @@ public static class LocalizationService
             ["HeaderTargetFiles"] = "TARGET FILES · HÄUFIG BESCHRIEBENE DATEIEN (TOP 8)",
             ["FilesNoneEtw"] = "Für diesen Prozess wurden noch keine Dateischreibvorgänge erfasst.",
             ["FilesNeedAdmin"] = "Im Standardmodus sind keine exakten Dateipfade sichtbar. Klicken Sie links unten auf '↑ Admin-ETW-Modus starten'.",
+            ["AiUncertain"] = "Unzureichende Daten",
+            ["InferredFmt"] = "Geschätzte gepufferte Schreibmenge dieser Sitzung · {0}",
             ["FileWritesFmt"] = "{0}  ·  {1} Schreibvorgänge",
 
             ["AlertsHeader"] = "Erkannte Schreibanomalien (Spitzen & Dauerlast)",

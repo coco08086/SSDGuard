@@ -508,7 +508,7 @@ public static class DiagnosisEngine
 
     private static void EnrichWithAiVerdict(DiagnosisResult result, AiAssessment ai, string lang)
     {
-        if (ai.PredictedClass == AiBehaviorClass.SuspiciousMalicious && ai.Confidence >= 0.75f)
+        if (ai.CanEscalate)
         {
             result.PathSignals.Insert(0, lang switch
             {

@@ -1012,6 +1012,20 @@ public static class SelfTestRunner
             // Direct non-System PID is never overwritten
             bool m5 = attr.TryResolveFlushedWriter(9999, 0xABCD, discordFile, out _, t0 + 10);
             Record("ATTR-05", !m5, $"directPidOverwritten={m5}");
+            attr.Clear();
+            long At(int seconds) => t0 + TimeSpan.FromSeconds(seconds).Ticks;
+            attr.RecordUserFileWrite(1, discordFile, 100, "A", "", At(0));
+            attr.RecordUserFileWrite(2, discordFile, 200, "B", "", At(10));
+            attr.RecordUserFileWrite(2, discordFile, 200, "B", "", At(20));
+            Record("ATTR-06", !attr.TryResolveFlushedWriter(4, 2, discordFile, out _, At(30)), "Shared path");
+            Record("ATTR-07", !attr.TryResolveFlushedWriter(4, 1, "", out _, At(30)), "Key-only flush");
+            Record("ATTR-08", !attr.TryResolveFlushedWriter(4, 0, discordFile, out _, At(90)), "TTL boundary");
+            Record("ATTR-09", attr.TryResolveFlushedWriter(4, 2, discordFile, out var recovered, At(91))
+                && recovered.Pid == 200, "Conflict expired");
+            Record("ATTR-10", !attr.TryResolveFlushedWriter(4, 2, discordFile + ".new", out _, At(92)), "Key reused");
+            attr.RecordUserFileWrite(2, discordFile, 300, "C", "", At(93));
+            Record("ATTR-11", !attr.TryResolveFlushedWriter(4, 2, discordFile, out _, At(94)), "Shared key");
+
         }
     }
 
@@ -1153,6 +1167,34 @@ public static class SelfTestRunner
         results.Add(("AI-02", classesOk,
             $"install={rInstall?.PredictedClass}({rInstall?.Confidence:0.00}), game={rGame?.PredictedClass}({rGame?.Confidence:0.00}), sys={rSys?.PredictedClass}({rSys?.Confidence:0.00}), wear={rWear?.PredictedClass}({rWear?.Confidence:0.00}), mal={rMal?.PredictedClass}({rMal?.Confidence:0.00}), ms={rMal?.InferenceMs:0.00}"));
 
+        AiAssessment Risk(int docs, int drops, float score = 0.99f, string trust = "Unsigned") => new()
+        {
+            PredictedClass = AiBehaviorClass.SuspiciousMalicious, Confidence = score,
+            RecentDocumentCount = docs, RecentTempExecutableCount = drops, SignatureTrust = trust
+        };
+        results.Add(("AI-06", Risk(0, 0).IsUncertain && !Risk(3, 1).CanEscalate, "Insufficient file evidence"));
+        results.Add(("AI-07", !Risk(4, 0, 0.849f).CanEscalate && Risk(4, 0, 0.85f).CanEscalate &&
+            Risk(0, 2).CanEscalate && !Risk(4, 0, float.NaN).CanEscalate, "Evidence and score boundaries"));
+        results.Add(("AI-08", !Risk(5, 0, trust: "Unknown").CanEscalate &&
+            !Risk(5, 0, trust: "Microsoft").CanEscalate, "Requires unsigned verdict"));
+        var stale = malFiles.Select(f => new FileWriteStat { FilePath = f.FilePath, TotalBytes = f.TotalBytes }).ToList();
+        var oldRisk = ai.Evaluate("cryptx_unknown", "", stale, 55, 950, 160, 160, 0.25, 0, null,
+            new SignatureInfo(SignatureTrustLevel.Unsigned, ""));
+        results.Add(("AI-09", rMal is { CanEscalate: true } && oldRisk is { CanEscalate: false, RecentDocumentCount: 0 },
+            "Historical files alone cannot escalate"));
+        var gameTracker = new ProcessWriteTracker("VRChat", 7710)
+        {
+            ExecutablePath = Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+            WriteBytesPerSec = 42 * MB, Last1MinBytes = 370 * MB, Last1HourBytes = 820 * MB,
+            TodayTotalBytes = 1200 * MB, WriteOpsPerSec = 180
+        };
+        foreach (var file in gameFiles)
+            gameTracker.RecordFileWrite(file.FilePath, file.TotalBytes, file.WriteCount, DateTime.Now);
+        var gameEvent = new AnomalyDetector().Evaluate(gameTracker, new AppConfig { EnableLocalAi = true,
+            EnableSmartFilter = true, RecordRoutineWarningsOnly = false, BurstPerMinuteMB = 150 }, 2, ai, null);
+        results.Add(("AI-10", gameEvent?.AiVerdict?.PredictedClass == AiBehaviorClass.GameRequired,
+            $"Rule event retained: {gameEvent?.Severity}, verdict={gameTracker.LastAiAssessment?.PredictedClass}"));
+
         // AI-03: Offline Authenticode SignatureVerifier against a real Windows binary
         string notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
         var sigInfo = SignatureVerifier.Verify(notepad, "notepad");
@@ -1172,7 +1214,7 @@ public static class SelfTestRunner
         results.Add(("AI-04", normalHabit < 0.20f && spikeHabit > 0.65f,
             $"normalScore={normalHabit:0.00}, spikeScore={spikeHabit:0.00}"));
 
-        // AI-05: AnomalyDetector honors EnableLocalAi master switch + proactive malicious catch & game suppression
+        // AI-05: AnomalyDetector honors EnableLocalAi master switch + proactive suspicious write detection
         var detector = new AnomalyDetector();
         var cfgOff = new AppConfig { EnableLocalAi = false, EnableSmartFilter = true, BurstPerMinuteMB = 150 };
         var cfgOn = new AppConfig { EnableLocalAi = true, EnableSmartFilter = true, BurstPerMinuteMB = 150 };

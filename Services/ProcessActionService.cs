@@ -131,8 +131,8 @@ public static class ProcessActionService
         sb.AppendLine($"【自動診斷分類】{diagnosis.Category} — {diagnosis.Title}");
         if (aiVerdict != null)
         {
-            string aiClassLabel = LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
-            sb.AppendLine($"【本地 AI 行為研判】{aiClassLabel}（信心度 {aiVerdict.Confidence:0.0%}｜習慣異常分 {aiVerdict.HabitAnomalyScore:0%}｜數位簽章 {aiVerdict.SignatureTrust}｜引擎 {aiVerdict.ActiveBackend}）");
+            string aiClassLabel = aiVerdict.IsUncertain ? LocalizationService.T("AiUncertain") : LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
+            sb.AppendLine($"【本地 AI 行為研判】{aiClassLabel}（模型分數 {aiVerdict.Confidence:0.0%}｜習慣異常分 {aiVerdict.HabitAnomalyScore:0%}｜數位簽章 {aiVerdict.SignatureTrust}｜引擎 {aiVerdict.ActiveBackend}）");
         }
         sb.AppendLine($"【研判原因】{diagnosis.RootCauseSummary}");
         if (diagnosis.PathSignals.Count > 0)

@@ -344,7 +344,7 @@
                                                 <TextBlock x:Name="InspProcPath" Text="" FontSize="11" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                 <TextBlock x:Name="InspProcServices" Text="" FontSize="11" Foreground="#B9D9C1" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
                                                 <TextBlock x:Name="InspProcCmdLine" Text="" FontSize="10.5" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
-                                                <TextBlock x:Name="InspProcMetrics" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentMint}" Margin="0,7,0,0"/>
+                                                <TextBlock x:Name="InspProcMetrics" TextWrapping="Wrap" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentMint}" Margin="0,7,0,0"/>
                                             </StackPanel>
                                         </Border>
 

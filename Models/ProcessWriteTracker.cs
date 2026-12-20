@@ -37,6 +37,7 @@ public class ProcessWriteTracker
     public double WriteOpsPerSec { get; set; }
     public long Last1MinBytes { get; set; }
     public long Last1HourBytes { get; set; }
+    public long InferredBytes { get; set; }
     public long TodayTotalBytes { get; set; }
     public long RestoredDailyBytes { get; set; }
     public long SessionTotalBytes { get; set; }
@@ -164,6 +165,7 @@ public class ProcessSnapshotView
     public double WriteOpsPerSec { get; init; }
     public long Last1MinBytes { get; init; }
     public long Last1HourBytes { get; init; }
+    public long InferredBytes { get; init; }
     public long TodayTotalBytes { get; init; }
     public int AnomalyCountToday { get; init; }
     public AlertSeverity Status { get; init; }

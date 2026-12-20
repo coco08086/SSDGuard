@@ -999,6 +999,9 @@ public partial class MainWindow : Window
         InspProcPath.Text = string.IsNullOrEmpty(proc.ExecutablePath) ? LocalizationService.T("InspPathUnknown") : proc.ExecutablePath;
         InspProcMetrics.Text = LocalizationService.T("InspMetricsFmt", proc.SpeedDisplay, proc.Last1MinDisplay, proc.Last1HourDisplay, proc.TodayTotalDisplay);
 
+        if (_coordinator.ActiveMode == MonitoringMode.AdminEtw)
+            InspProcMetrics.Text += Environment.NewLine + LocalizationService.T("InferredFmt", FormatHelper.FormatBytes(proc.InferredBytes));
+
         bool isCritical = ProcessActionService.IsCriticalSystemProcess(proc.ProcessName);
         InspLowerIoBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspSuspendBtn.Content = proc.IsSuspended ? LocalizationService.T("BtnResumeProc") : LocalizationService.T("BtnSuspend");
@@ -1011,7 +1014,7 @@ public partial class MainWindow : Window
 
         // Only rebuild diagnosis / countermeasures controls when process, language, or top-file list actually changed!
         string aiDiagTag = _lastSelectedInspectorAi != null
-            ? $"{_lastSelectedInspectorAi.PredictedClass}:{(int)(_lastSelectedInspectorAi.Confidence * 10)}"
+            ? $"{_lastSelectedInspectorAi.PredictedClass}:{_lastSelectedInspectorAi.CanEscalate}:{(int)(_lastSelectedInspectorAi.Confidence * 10)}"
             : "none";
         string filesSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{_coordinator.ActiveMode}|{string.Join(";", proc.TopFiles.Select(f => $"{f.FilePath}:{f.TotalBytes}:{f.RecentBytes}"))}";
         string diagSig = $"{proc.ProcessKey}|{proc.Pid}|{LocalizationService.CurrentLanguage}|{aiDiagTag}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
@@ -1108,7 +1111,7 @@ public partial class MainWindow : Window
 
         if (string.Equals(aiSig, _lastInspectorAiSig, StringComparison.Ordinal) &&
             _lastSelectedInspectorAi != null &&
-            (ai == null || (ai.PredictedClass == _lastSelectedInspectorAi.PredictedClass && Math.Abs(ai.Confidence - _lastSelectedInspectorAi.Confidence) < 0.01f)))
+            (ai == null || (ai.IsUncertain == _lastSelectedInspectorAi.IsUncertain && ai.PredictedClass == _lastSelectedInspectorAi.PredictedClass && Math.Abs(ai.Confidence - _lastSelectedInspectorAi.Confidence) < 0.01f)))
         {
             InspAiCard.Visibility = Visibility.Visible;
             return;
@@ -1126,7 +1129,7 @@ public partial class MainWindow : Window
         _lastInspectorAiSig = aiSig;
         InspAiCard.Visibility = Visibility.Visible;
 
-        var accent = ai.PredictedClass switch
+        var accent = ai.IsUncertain ? BrushTextReason : ai.PredictedClass switch
         {
             AiBehaviorClass.SuspiciousMalicious => BrushDotCrit,
             AiBehaviorClass.AbnormalWear => BrushDotWarn,
@@ -1135,7 +1138,7 @@ public partial class MainWindow : Window
         };
 
         InspAiCard.BorderBrush = accent;
-        InspAiClassText.Text = LocalizationService.T($"AiClass_{ai.PredictedClass}");
+        InspAiClassText.Text = ai.IsUncertain ? LocalizationService.T("AiUncertain") : LocalizationService.T($"AiClass_{ai.PredictedClass}");
         InspAiClassText.Foreground = ai.PredictedClass is AiBehaviorClass.SuspiciousMalicious or AiBehaviorClass.AbnormalWear
             ? accent : BrushTextPath;
         InspAiConfText.Text = $"{ai.Confidence * 100f:0.0}%";

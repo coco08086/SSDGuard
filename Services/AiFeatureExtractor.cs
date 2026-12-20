@@ -33,7 +33,7 @@ public static class AiFeatureExtractor
         ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".scr", ".sys"
     ];
 
-    public static (float[] Features, SignatureInfo Signature, float HabitScore) Extract(
+    public static (float[] Features, SignatureInfo Signature, float HabitScore, int RecentDocs, int RecentDrops) Extract(
         string processName,
         string executablePath,
         IReadOnlyList<FileWriteStat> files,
@@ -75,6 +75,7 @@ public static class AiFeatureExtractor
         long Weight(FileWriteStat x) => Math.Max(1, useRecent ? x.RecentBytes : x.TotalBytes);
         double totalWeight = files.Sum(x => (double)Weight(x));
 
+        int recentDocs = 0, recentDrops = 0;
         double wInstall = 0, wGame = 0, wSysCache = 0, wLog = 0, wCrash = 0, wDb = 0, wReplay = 0, wSwap = 0, wDocs = 0, wTempSusp = 0;
 
         if (totalWeight > 0)
@@ -94,6 +95,7 @@ public static class AiFeatureExtractor
                 bool inPersonalDir = p.Contains(@"\documents\") || p.Contains(@"\desktop\") || p.Contains(@"\pictures\") || p.Contains(@"\onedrive\");
                 if (inPersonalDir && PersonalDocExtensions.Contains(ext))
                 {
+                    if (file.RecentBytes > 0) recentDocs++;
                     wDocs += w;
                     continue;
                 }
@@ -102,6 +104,7 @@ public static class AiFeatureExtractor
                 bool inTemp = p.Contains(@"\temp\") || p.Contains(@"\tmp\");
                 if (sig.Trust == SignatureTrustLevel.Unsigned && inTemp && ExecutableDropExtensions.Contains(ext))
                 {
+                    if (file.RecentBytes > 0) recentDrops++;
                     wTempSusp += w;
                     continue;
                 }
@@ -158,7 +161,7 @@ public static class AiFeatureExtractor
         // [23] Learned personal habit baseline deviation
         f[23] = habitScore;
 
-        return (f, sig, habitScore);
+        return (f, sig, habitScore, recentDocs, recentDrops);
     }
 
     public static bool IsGameProcess(string procLower, string exeLower)

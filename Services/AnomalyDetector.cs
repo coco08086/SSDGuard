@@ -154,10 +154,7 @@ public class AnomalyDetector
                 tracker.LastAiEvalTime = now;
 
                 // Proactive ransomware / unsigned mass document-overwrite catch even below normal burst thresholds
-                if (aiVerdict != null &&
-                    aiVerdict.PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
-                    aiVerdict.Confidence >= 0.85f &&
-                    string.Equals(aiVerdict.SignatureTrust, "Unsigned", StringComparison.OrdinalIgnoreCase) &&
+                if (aiVerdict is { CanEscalate: true } &&
                     last1MinMB >= 5.0)
                 {
                     triggeredType = AnomalyType.BurstVolumePerMinute;
@@ -180,11 +177,6 @@ public class AnomalyDetector
                     {
                         tracker.CurrentStatus = AlertSeverity.Info;
                         tracker.CurrentStatusText = softIntent.SuppressionBadge;
-                    }
-                    else if (config.EnableSmartFilter && aiVerdict is { PredictedClass: AiBehaviorClass.GameRequired, Confidence: >= 0.80f })
-                    {
-                        tracker.CurrentStatus = AlertSeverity.Info;
-                        tracker.CurrentStatusText = LocalizationService.T("AiBadgeGame");
                     }
                     else
                     {
@@ -219,10 +211,7 @@ public class AnomalyDetector
             tracker.LastAiEvalTime = now;
         }
 
-        bool aiMalicious = aiVerdict != null &&
-                           aiVerdict.PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
-                           aiVerdict.Confidence >= 0.75f &&
-                           !string.Equals(aiVerdict.SignatureTrust, "Microsoft", StringComparison.OrdinalIgnoreCase);
+        bool aiMalicious = aiVerdict is { CanEscalate: true };
 
         if (aiMalicious)
         {
@@ -234,23 +223,8 @@ public class AnomalyDetector
             tracker.CurrentStatusText = assessment.SuppressionBadge;
             return null;
         }
-        else if (config.EnableSmartFilter && !assessment.IsHighRiskAnomaly && aiVerdict != null)
-        {
-            if (aiVerdict.PredictedClass == AiBehaviorClass.GameRequired && aiVerdict.Confidence >= 0.80f)
-            {
-                tracker.CurrentStatus = AlertSeverity.Info;
-                tracker.CurrentStatusText = LocalizationService.T("AiBadgeGame");
-                return null;
-            }
-            if (aiVerdict.PredictedClass == AiBehaviorClass.NormalInstall && aiVerdict.Confidence >= 0.85f &&
-                aiVerdict.SignatureTrust is "Microsoft" or "TrustedVendor" or "OtherSigned")
-            {
-                tracker.CurrentStatus = AlertSeverity.Info;
-                tracker.CurrentStatusText = LocalizationService.T("AiBadgeInstall");
-                return null;
-            }
-        }
 
+        // A model classification alone must never discard a rule-based alert.
         // Escalate to Critical if high-risk intent (CrashDump / ReplayBuffer / LogFlood)
         if (assessment.IsHighRiskAnomaly && severity == AlertSeverity.Warning &&
             (assessment.DominantIntent == WriteIntentKind.CrashDump || assessment.DominantIntent == WriteIntentKind.ReplayBuffer))
@@ -311,7 +285,7 @@ public class AnomalyDetector
         string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown
             ? $"[{assessment.DominantLabel}] {triggerReason}"
             : triggerReason;
-        if (aiVerdict != null && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
+        if (aiVerdict is { IsUncertain: false } && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
         {
             string aiTag = LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
             enrichedReason = $"[AI: {aiTag} {aiVerdict.Confidence:0%}] {enrichedReason}";
