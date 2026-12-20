@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.6.4" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.6.5" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -839,7 +839,7 @@
                             <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
                                 <StackPanel>
                                     <TextBlock x:Name="SecUpdatesText" Text="UPDATES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
-                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.6.4" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.6.5" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
                                     <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <CheckBox x:Name="CfgCheckUpdateStartupCheck" Content="" Margin="0,0,0,12"/>
                                     <WrapPanel>

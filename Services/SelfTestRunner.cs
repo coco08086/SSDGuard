@@ -608,6 +608,33 @@ public static class SelfTestRunner
         void Record(string id, bool passed, string detail) =>
             results.Add((id, passed, detail));
 
+        ProcessWriteTracker Browser(double hour)
+        {
+            var t = MakeTracker("chrome", 6212, "", 1.1, 13.7, hour, 0.001);
+            const string root = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data\";
+            for (int i = 0; i < 6; i++) AddFile(t, root + "f_" + i, 2 * MB);
+            AddFile(t, @"C:\Users\u\AppData\Local\Temp\example.tmp", 27 * MB);
+            return t;
+        }
+        ProcessWriteTracker Editor(double minute)
+        {
+            var t = MakeTracker("Code", 42080, "", 9.1, minute, minute, minute / 1024);
+            const string root = @"C:\Users\u\.vscode\extensions\.fcb08b5d-026a-4ed7-892b-45beda96e46e\";
+            AddFile(t, root + @"components\server\CSDevKit.exe", 66 * MB);
+            AddFile(t, root + @"dist\build\build.exe", 12 * MB);
+            return t;
+        }
+        Record("Chrome cache hourly", Eval(Browser(1334.4))?.Severity == AlertSeverity.Info, "cache + temp");
+        Record("Code extension staging", Eval(Editor(379.8))?.Severity == AlertSeverity.Info, "extension install");
+        Record("Chrome hourly cap", Eval(Browser(2048))?.Severity == AlertSeverity.Critical, "2 GiB");
+        Record("Code minute cap", Eval(Editor(512))?.Severity == AlertSeverity.Critical, "512 MiB");
+        var crashCase = Browser(1334);
+        AddFile(crashCase, @"C:\Temp\crash.dmp", 15 * MB);
+        Record("Chrome crash", Eval(crashCase)?.Severity == AlertSeverity.Critical, "dump");
+        cfg.RecordRoutineWarningsOnly = false;
+        Record("Code opt out", Eval(Editor(380))?.Severity == AlertSeverity.Critical, "user settings");
+        cfg.RecordRoutineWarningsOnly = true;
+
         // FP-01: System routine 24 GB/day + VSS SVI + Unity cache
         {
             var t = MakeTracker("System", 4, "", 40, 384, 2000, 24);

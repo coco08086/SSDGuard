@@ -232,7 +232,13 @@ public class AnomalyDetector
             severity = AlertSeverity.Critical;
         }
 
-        if (!aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+        bool routineVolume = !aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+            !assessment.IsHighRiskAnomaly && last1HourMB < 2048 && todayGB < 8 &&
+            IsRoutineVolume(tracker.ProcessName, triggeredType, last1MinMB, assessmentTopFiles);
+
+        if (routineVolume)
+            severity = AlertSeverity.Info;
+        else if (!aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
             severity == AlertSeverity.Warning && !assessment.IsHighRiskAnomaly &&
             triggeredType != AnomalyType.BurstSpeed)
         {
@@ -285,7 +291,7 @@ public class AnomalyDetector
         string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown
             ? $"[{assessment.DominantLabel}] {triggerReason}"
             : triggerReason;
-        if (aiVerdict is { IsUncertain: false } && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
+        if (!routineVolume && aiVerdict is { IsUncertain: false } && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
         {
             string aiTag = LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
             enrichedReason = $"[AI: {aiTag} {aiVerdict.Confidence:0%}] {enrichedReason}";
@@ -325,5 +331,47 @@ public class AnomalyDetector
             if (seen.Add(f.FilePath)) merged.Add(f);
         }
         return merged;
+    }
+
+    private static bool IsRoutineVolume(string name, AnomalyType? type, double minuteMB, IEnumerable<FileWriteStat> files)
+    {
+        bool chrome = name.Equals("chrome", StringComparison.OrdinalIgnoreCase) &&
+            type == AnomalyType.StealthHourly && minuteMB < 150;
+        bool code = name.Equals("Code", StringComparison.OrdinalIgnoreCase) &&
+            type == AnomalyType.BurstVolumePerMinute && minuteMB < 512;
+        if (!chrome && !code) return false;
+
+        long total = 0, matched = 0;
+        int count = 0;
+        foreach (var file in files)
+        {
+            if (file.RecentBytes <= 0) continue;
+            if (file.IntentKind is WriteIntentKind.CrashDump or WriteIntentKind.LogOrTelemetry
+                or WriteIntentKind.ReplayBuffer or WriteIntentKind.MemorySwap) return false;
+            total += file.RecentBytes;
+            string path = file.FilePath.ToLowerInvariant();
+            if (chrome)
+            {
+                if (!path.Contains(@"\appdata\local\google\chrome\user data\") ||
+                    !path.Contains(@"\cache\cache_data\"))
+                {
+                    if (path.Contains(@"\appdata\local\temp\") && path.EndsWith(".tmp")) continue;
+                    return false;
+                }
+            }
+            else
+            {
+                const string marker = @"\.vscode\extensions\.";
+                int index = path.IndexOf(marker, StringComparison.Ordinal);
+                if (index < 0) continue;
+                string staging = path[(index + marker.Length)..].Split('\\')[0];
+                if (!Guid.TryParseExact(staging, "D", out _) ||
+                    !(path.EndsWith(".exe") || path.EndsWith(".dll") || path.EndsWith(".js"))) continue;
+            }
+            matched += file.RecentBytes;
+            count++;
+        }
+        // Chrome may write a large temporary file alongside multiple cache entries.
+        return count >= 2 && matched >= 1024 * 1024 && matched >= total * (chrome ? 0.25 : 0.75);
     }
 }

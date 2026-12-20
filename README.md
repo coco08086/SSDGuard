@@ -31,6 +31,7 @@
   - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).
   - Automatically suppresses false-positive alerts from routine installers (`setup`/`updater`), user downloads, and normal Windows Cache Manager flushes while prioritizing real SSD killers.
   - **一般警告只記錄**（預設開啟）可在「設定與外觀」的智慧過濾下調整。一般超量只會出現在「異常警報」的「僅記錄」項目，不列入警報計數。未被過濾的連續高速寫入、嚴重異常和高風險檔案仍會通知。
+  - 啟用智慧過濾與「一般警告只記錄」時，若近期路徑符合 Chrome 快取（每小時警報，低於 150 MB/分）或 VS Code 擴充套件暫存安裝（每分鐘警報，低於 512 MB/分），則只記錄。兩者均須低於 2 GB/時與 8 GB/日。連續高速、可疑行為升級及高風險寫入仍沿用原判斷。
   - **錄影與快取**仍列入寫入統計。Discord Clips、OBS、FFmpeg 的過濾上限為每分鐘 1 GB、每小時 12 GB、每日 64 GB。Discord 主程式及符合路徑的掃描、縮圖快取上限為每分鐘 512 MB、每小時 4 GB、每日 16 GB。任一上限達到就恢復一般判斷。關閉智慧過濾可沿用原本的自訂門檻。
   - 一般模式只有程序 I/O 計數，無法確認實際寫入目標或 SSD 落盤量。Discord 依執行檔位置及流量推測用途。管理員模式若能取得路徑，還會比對主要檔案類型，並檢查日誌和崩潰傾印等風險。
 - **Built-in Root-Cause Diagnosis & Path Heuristics / 常見禍首自動診斷引擎**
