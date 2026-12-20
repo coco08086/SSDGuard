@@ -39,7 +39,12 @@ public class AnomalyDetector
             string.Equals(w.Trim(), processName, StringComparison.OrdinalIgnoreCase));
     }
 
-    public AnomalyAlert? Evaluate(ProcessWriteTracker tracker, AppConfig config, int sampleIntervalSeconds)
+    public AnomalyAlert? Evaluate(
+        ProcessWriteTracker tracker,
+        AppConfig config,
+        int sampleIntervalSeconds,
+        LocalAiInferenceService? aiService = null,
+        HistoryStore? history = null)
     {
         double speedMBps = tracker.WriteBytesPerSec / (1024.0 * 1024.0);
         double last1MinMB = tracker.Last1MinBytes / (1024.0 * 1024.0);
@@ -128,33 +133,72 @@ public class AnomalyDetector
             triggerReason = LocalizationService.T("ReasonStealthTrickle", tracker.ConsecutiveTrickleMinutes, config.SustainedTrickleMBPerMin);
         }
 
+        bool aiReady = config.EnableLocalAi && aiService is { IsEnabled: true, IsLoaded: true };
+        AiAssessment? aiVerdict = null;
+
         if (triggeredType == null)
         {
-            // Soft elevated indicator without firing an alert
-            if (speedMBps >= config.BurstSpeedMBps * 0.5 || last1MinMB >= config.BurstPerMinuteMB * 0.5)
-            {
-                var softTop = BuildAssessmentFiles(tracker);
-                var softIntent = WriteIntentClassifier.AssessProcess(
-                    tracker.ProcessName, tracker.ExecutablePath, softTop,
-                    speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
+            bool softElevated = speedMBps >= config.BurstSpeedMBps * 0.5 || last1MinMB >= config.BurstPerMinuteMB * 0.5;
+            bool shouldProbeAi = aiReady && (softElevated ||
+                (tracker.WriteBytesPerSec > 0 && !tracker.WrittenFiles.IsEmpty && (now - tracker.LastAiEvalTime).TotalSeconds >= 3));
 
-                if (config.EnableSmartFilter && softIntent.ShouldSuppressAlert)
+            List<FileWriteStat>? softTop = null;
+            if (shouldProbeAi)
+            {
+                softTop = BuildAssessmentFiles(tracker);
+                aiVerdict = aiService!.Evaluate(
+                    tracker.ProcessName, tracker.ExecutablePath, softTop,
+                    speedMBps, tracker.WriteOpsPerSec, last1MinMB, last1HourMB, todayGB,
+                    tracker.ConsecutiveTrickleMinutes, history);
+                tracker.LastAiAssessment = aiVerdict;
+                tracker.LastAiEvalTime = now;
+
+                // Proactive ransomware / unsigned mass document-overwrite catch even below normal burst thresholds
+                if (aiVerdict != null &&
+                    aiVerdict.PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
+                    aiVerdict.Confidence >= 0.85f &&
+                    string.Equals(aiVerdict.SignatureTrust, "Unsigned", StringComparison.OrdinalIgnoreCase) &&
+                    last1MinMB >= 5.0)
                 {
-                    tracker.CurrentStatus = AlertSeverity.Info;
-                    tracker.CurrentStatusText = softIntent.SuppressionBadge;
+                    triggeredType = AnomalyType.BurstVolumePerMinute;
+                    severity = AlertSeverity.Critical;
+                    triggerReason = LocalizationService.T("ReasonAiMalicious", aiVerdict.Confidence * 100.0, last1MinMB);
+                }
+            }
+
+            if (triggeredType == null)
+            {
+                // Soft elevated indicator without firing an alert
+                if (softElevated)
+                {
+                    softTop ??= BuildAssessmentFiles(tracker);
+                    var softIntent = WriteIntentClassifier.AssessProcess(
+                        tracker.ProcessName, tracker.ExecutablePath, softTop,
+                        speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
+
+                    if (config.EnableSmartFilter && softIntent.ShouldSuppressAlert)
+                    {
+                        tracker.CurrentStatus = AlertSeverity.Info;
+                        tracker.CurrentStatusText = softIntent.SuppressionBadge;
+                    }
+                    else if (config.EnableSmartFilter && aiVerdict is { PredictedClass: AiBehaviorClass.GameRequired, Confidence: >= 0.80f })
+                    {
+                        tracker.CurrentStatus = AlertSeverity.Info;
+                        tracker.CurrentStatusText = LocalizationService.T("AiBadgeGame");
+                    }
+                    else
+                    {
+                        tracker.CurrentStatus = AlertSeverity.Warning;
+                        tracker.CurrentStatusText = LocalizationService.T("StateElevated");
+                    }
                 }
                 else
                 {
-                    tracker.CurrentStatus = AlertSeverity.Warning;
-                    tracker.CurrentStatusText = LocalizationService.T("StateElevated");
+                    tracker.CurrentStatus = AlertSeverity.Info;
+                    tracker.CurrentStatusText = LocalizationService.T("StateNormal");
                 }
+                return null;
             }
-            else
-            {
-                tracker.CurrentStatus = AlertSeverity.Info;
-                tracker.CurrentStatusText = LocalizationService.T("StateNormal");
-            }
-            return null;
         }
 
         // SMART INTENT EVALUATION: inspect WHERE and WHY it is writing before alerting!
@@ -165,11 +209,46 @@ public class AnomalyDetector
             speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes,
             triggeredType == AnomalyType.BurstSpeed);
 
-        if (config.EnableSmartFilter && assessment.ShouldSuppressAlert)
+        if (aiReady && aiVerdict == null)
+        {
+            aiVerdict = aiService!.Evaluate(
+                tracker.ProcessName, tracker.ExecutablePath, assessmentTopFiles,
+                speedMBps, tracker.WriteOpsPerSec, last1MinMB, last1HourMB, todayGB,
+                tracker.ConsecutiveTrickleMinutes, history);
+            tracker.LastAiAssessment = aiVerdict;
+            tracker.LastAiEvalTime = now;
+        }
+
+        bool aiMalicious = aiVerdict != null &&
+                           aiVerdict.PredictedClass == AiBehaviorClass.SuspiciousMalicious &&
+                           aiVerdict.Confidence >= 0.75f &&
+                           !string.Equals(aiVerdict.SignatureTrust, "Microsoft", StringComparison.OrdinalIgnoreCase);
+
+        if (aiMalicious)
+        {
+            severity = AlertSeverity.Critical;
+        }
+        else if (config.EnableSmartFilter && assessment.ShouldSuppressAlert)
         {
             tracker.CurrentStatus = AlertSeverity.Info;
             tracker.CurrentStatusText = assessment.SuppressionBadge;
             return null;
+        }
+        else if (config.EnableSmartFilter && !assessment.IsHighRiskAnomaly && aiVerdict != null)
+        {
+            if (aiVerdict.PredictedClass == AiBehaviorClass.GameRequired && aiVerdict.Confidence >= 0.80f)
+            {
+                tracker.CurrentStatus = AlertSeverity.Info;
+                tracker.CurrentStatusText = LocalizationService.T("AiBadgeGame");
+                return null;
+            }
+            if (aiVerdict.PredictedClass == AiBehaviorClass.NormalInstall && aiVerdict.Confidence >= 0.85f &&
+                aiVerdict.SignatureTrust is "Microsoft" or "TrustedVendor" or "OtherSigned")
+            {
+                tracker.CurrentStatus = AlertSeverity.Info;
+                tracker.CurrentStatusText = LocalizationService.T("AiBadgeInstall");
+                return null;
+            }
         }
 
         // Escalate to Critical if high-risk intent (CrashDump / ReplayBuffer / LogFlood)
@@ -179,7 +258,7 @@ public class AnomalyDetector
             severity = AlertSeverity.Critical;
         }
 
-        if (config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+        if (!aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
             severity == AlertSeverity.Warning && !assessment.IsHighRiskAnomaly &&
             triggeredType != AnomalyType.BurstSpeed)
         {
@@ -187,12 +266,14 @@ public class AnomalyDetector
         }
 
         tracker.CurrentStatus = severity;
-        tracker.CurrentStatusText = LocalizationService.T(severity switch
-        {
-            AlertSeverity.Info => "StateRecorded",
-            AlertSeverity.Critical => "StateCritical",
-            _ => "StateAnomaly"
-        });
+        tracker.CurrentStatusText = aiMalicious
+            ? LocalizationService.T("AiBadgeMalicious")
+            : LocalizationService.T(severity switch
+            {
+                AlertSeverity.Info => "StateRecorded",
+                AlertSeverity.Critical => "StateCritical",
+                _ => "StateAnomaly"
+            });
 
         // Only fresh writes can generate an event. A silent record must never delay a real warning.
         if (tracker.WriteBytesPerSec <= 0) return null;
@@ -226,10 +307,15 @@ public class AnomalyDetector
         if (triggeredType == AnomalyType.StealthSustainedTrickle) tracker.TrickleReported = true;
         if (severity != AlertSeverity.Info) tracker.AnomalyCountToday++;
 
-        var diagnosis = DiagnosisEngine.Analyze(tracker.ProcessName, tracker.ExecutablePath, topFiles);
+        var diagnosis = DiagnosisEngine.Analyze(tracker.ProcessName, tracker.ExecutablePath, topFiles, aiVerdict);
         string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown
             ? $"[{assessment.DominantLabel}] {triggerReason}"
             : triggerReason;
+        if (aiVerdict != null && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
+        {
+            string aiTag = LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
+            enrichedReason = $"[AI: {aiTag} {aiVerdict.Confidence:0%}] {enrichedReason}";
+        }
 
         return new AnomalyAlert
         {
@@ -245,7 +331,8 @@ public class AnomalyDetector
             Last1HourMB = Math.Round(last1HourMB, 2),
             TodayTotalMB = Math.Round(tracker.TodayTotalBytes / (1024.0 * 1024.0), 2),
             TopFiles = topFiles,
-            Diagnosis = diagnosis
+            Diagnosis = diagnosis,
+            AiVerdict = aiVerdict
         };
     }
 

@@ -37,6 +37,7 @@ public sealed class MonitorCoordinator : IDisposable
     private readonly StandardIoMonitor _standardMonitor = new();
     private readonly EtwDiskMonitor _etwMonitor = new();
     private readonly AnomalyDetector _detector = new();
+    public LocalAiInferenceService AiService { get; } = new();
 
     private readonly object _stateLock = new();
     private readonly Dictionary<string, ProcessWriteTracker> _trackers = new(StringComparer.OrdinalIgnoreCase);
@@ -47,6 +48,7 @@ public sealed class MonitorCoordinator : IDisposable
     private Task? _loopTask;
     private DateTime _lastPersistTime = DateTime.Now;
     private DateTime _lastEtwRetryTime = DateTime.MinValue;
+    private DateTime _lastBaselineUpdate = DateTime.MinValue;
     private bool _etwIntended;
     private bool _historyDirty;
     private bool _disposed;
@@ -91,6 +93,10 @@ public sealed class MonitorCoordinator : IDisposable
         if (_cts != null) return;
 
         _etwMonitor.ShouldMonitorSsdOnly = () => Config.OnlyMonitorSsd;
+
+        bool aiEnabled = Config.EnableLocalAi;
+        var aiPref = Config.AiDevicePreference;
+        _ = Task.Run(() => AiService.Configure(aiEnabled, aiPref));
 
         bool isAdmin = Win32ProcessApi.IsRunningAsAdministrator();
         if (isAdmin)
@@ -245,6 +251,9 @@ public sealed class MonitorCoordinator : IDisposable
                 }
 
                 // Advance trackers that had 0 writes this interval
+                bool updateBaselines = (now - _lastBaselineUpdate).TotalMinutes >= 5;
+                if (updateBaselines) _lastBaselineUpdate = now;
+
                 foreach (var tracker in _trackers.Values)
                 {
                     if (!deltaByKey.ContainsKey(tracker.ProcessKey))
@@ -252,9 +261,15 @@ public sealed class MonitorCoordinator : IDisposable
                         ApplySampleToTracker(tracker, 0, 0, now);
                     }
 
+                    if (updateBaselines && tracker.Last1HourBytes >= 20L * 1024 * 1024)
+                    {
+                        PersonalHabitBaseline.ObserveHourlyPeak(History, tracker.ProcessKey, tracker.Last1HourBytes / (1024.0 * 1024.0));
+                        _historyDirty = true;
+                    }
+
                     if (tracker.WriteBytesPerSec > 0 || tracker.Last1MinBytes > 0 || tracker.Last1HourBytes > 0 || tracker.TodayTotalBytes > 0)
                     {
-                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds);
+                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds, AiService, History);
                         if (alert != null) alertsToRaise.Add(alert);
                     }
                 }
@@ -307,6 +322,9 @@ public sealed class MonitorCoordinator : IDisposable
                     ApplySampleToTracker(tracker, agg.Bytes, agg.Ops, now);
                 }
 
+                bool updateBaselinesStd = (now - _lastBaselineUpdate).TotalMinutes >= 5;
+                if (updateBaselinesStd) _lastBaselineUpdate = now;
+
                 foreach (var tracker in _trackers.Values)
                 {
                     if (!aggByKey.ContainsKey(tracker.ProcessKey))
@@ -314,9 +332,15 @@ public sealed class MonitorCoordinator : IDisposable
                         ApplySampleToTracker(tracker, 0, 0, now);
                     }
 
+                    if (updateBaselinesStd && tracker.Last1HourBytes >= 20L * 1024 * 1024)
+                    {
+                        PersonalHabitBaseline.ObserveHourlyPeak(History, tracker.ProcessKey, tracker.Last1HourBytes / (1024.0 * 1024.0));
+                        _historyDirty = true;
+                    }
+
                     if (tracker.WriteBytesPerSec > 0 || tracker.Last1MinBytes > 0 || tracker.Last1HourBytes > 0 || tracker.TodayTotalBytes > 0)
                     {
-                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds);
+                        var alert = _detector.Evaluate(tracker, Config, SampleIntervalSeconds, AiService, History);
                         if (alert != null) alertsToRaise.Add(alert);
                     }
                 }
@@ -485,7 +509,8 @@ public sealed class MonitorCoordinator : IDisposable
                     Status = t.TodayTotalBytes == 0 && t.Last1HourBytes == 0 ? AlertSeverity.Info : t.CurrentStatus,
                     StatusText = t.TodayTotalBytes == 0 && t.Last1HourBytes == 0 ? LocalizationService.T("StateNormal") : t.CurrentStatusText,
                     TopFilePath = topFiles.Count > 0 ? topFiles[0].FilePath : string.Empty,
-                    TopFiles = topFiles
+                    TopFiles = topFiles,
+                    AiVerdict = Config.EnableLocalAi ? t.LastAiAssessment : null
                 });
             }
         }
@@ -513,6 +538,8 @@ public sealed class MonitorCoordinator : IDisposable
 
     private void RollOverDay(string newDateKey)
     {
+        PersonalHabitBaseline.RecordDayRollover(History);
+
         long prevTotal = History.TodayProcesses.Values.Sum(p => p.TotalBytes);
         if (prevTotal > 0 && !string.IsNullOrEmpty(History.DateKey))
             History.DailyTotalBytesByDate[History.DateKey] = prevTotal;
@@ -615,11 +642,62 @@ public sealed class MonitorCoordinator : IDisposable
 
     public void UpdateConfig(AppConfig newConfig)
     {
+        bool aiChanged;
         lock (_stateLock)
         {
             Config = newConfig;
+            aiChanged = AiService.IsEnabled != newConfig.EnableLocalAi ||
+                        AiService.ConfiguredPreference != newConfig.AiDevicePreference;
+            if (!newConfig.EnableLocalAi)
+            {
+                foreach (var t in _trackers.Values)
+                    t.LastAiAssessment = null;
+            }
         }
         _storage.SaveConfig(newConfig);
+
+        if (aiChanged)
+        {
+            AiService.Configure(newConfig.EnableLocalAi, newConfig.AiDevicePreference);
+        }
+    }
+
+    public AiAssessment? EvaluateProcessAiOnDemand(ProcessSnapshotView proc)
+    {
+        if (!Config.EnableLocalAi || !AiService.IsLoaded)
+            return null;
+
+        int trickleMins = 0;
+        lock (_stateLock)
+        {
+            if (_trackers.TryGetValue(proc.ProcessKey, out var tracker))
+                trickleMins = tracker.ConsecutiveTrickleMinutes;
+        }
+
+        var verdict = AiService.Evaluate(
+            proc.ProcessName,
+            proc.ExecutablePath,
+            proc.TopFiles,
+            proc.WriteBytesPerSec / (1024.0 * 1024.0),
+            proc.WriteOpsPerSec,
+            proc.Last1MinBytes / (1024.0 * 1024.0),
+            proc.Last1HourBytes / (1024.0 * 1024.0),
+            proc.TodayTotalBytes / (1024.0 * 1024.0 * 1024.0),
+            trickleMins,
+            History);
+
+        if (verdict != null)
+        {
+            lock (_stateLock)
+            {
+                if (_trackers.TryGetValue(proc.ProcessKey, out var tracker))
+                {
+                    tracker.LastAiAssessment = verdict;
+                    tracker.LastAiEvalTime = DateTime.Now;
+                }
+            }
+        }
+        return verdict;
     }
 
     public void AddToWhitelist(string processName)
@@ -696,6 +774,7 @@ public sealed class MonitorCoordinator : IDisposable
         try { _cts?.Cancel(); } catch { }
         try { _loopTask?.Wait(1500); } catch { }
         _etwMonitor.Dispose();
+        AiService.Dispose();
         PersistHistoryNow();
         _cts?.Dispose();
     }

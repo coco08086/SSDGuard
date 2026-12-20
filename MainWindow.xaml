@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.4" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.6.0" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -128,6 +128,7 @@
                                 <TextBlock x:Name="ModeBadgeText" Text="一般模式 (I/O)" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <TextBlock x:Name="KpiActiveProcsText" Text="監控中：0 程序" FontSize="11" Foreground="{StaticResource TextDim}" Margin="14,3,0,0"/>
+                            <TextBlock x:Name="RailAiStatusText" Text="AI: ..." FontSize="10.2" FontFamily="Consolas" Foreground="{StaticResource AccentMint}" TextTrimming="CharacterEllipsis" Margin="14,3,0,0"/>
                         </StackPanel>
 
                         <!-- Quick Language Selector right on Rail for instant access -->
@@ -357,6 +358,30 @@
                                             <Button x:Name="InspWhitelistBtn" Content="加入白名單" Style="{StaticResource HudButton}" Margin="0,0,6,6" Click="InspWhitelist_Click"/>
                                             <Button x:Name="InspCopyBtn" Content="複製診斷報告" Style="{StaticResource HudAccentButton}" Margin="0,0,6,6" Click="InspCopyReport_Click"/>
                                         </WrapPanel>
+
+                                        <!-- Local ONNX AI Behavior Classifier Verdict Card -->
+                                        <Border x:Name="InspAiCard" Visibility="Collapsed" Background="#66071318" BorderBrush="{StaticResource AccentMint}" BorderThickness="2,0,0,0" Padding="12,9" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="InspAiHeader" Grid.Column="0" Text="LOCAL AI · ONNX BEHAVIOR VERDICT" FontSize="10" Foreground="{StaticResource AccentMint}" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="InspAiBackendText" Grid.Column="1" Text="" FontSize="9.8" FontFamily="Consolas" Foreground="{StaticResource TextDim}" VerticalAlignment="Center"/>
+                                                </Grid>
+                                                <Grid Margin="0,0,0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="InspAiClassText" Grid.Column="0" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="InspAiConfText" Grid.Column="1" Text="" FontSize="12.5" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AccentGlow}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                </Grid>
+                                                <TextBlock x:Name="InspAiMetaText" Text="" FontSize="10.8" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,7"/>
+                                                <StackPanel x:Name="InspAiBarsPanel"/>
+                                            </StackPanel>
+                                        </Border>
 
                                         <Border Background="#66071318" BorderBrush="{StaticResource AccentMint}" BorderThickness="2,0,0,0" Padding="12,9" Margin="0,0,0,12">
                                             <StackPanel>
@@ -655,6 +680,37 @@
 
                                     <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,16"/>
 
+                                    <!-- LOCAL AI BEHAVIOR ANALYZER -->
+                                    <TextBlock x:Name="SecLocalAiText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,10"/>
+
+                                    <CheckBox x:Name="CfgEnableAiCheck" Margin="0,0,0,10" Checked="AiSetting_Changed" Unchecked="AiSetting_Changed">
+                                        <TextBlock x:Name="CfgEnableAiText" TextWrapping="Wrap" MaxWidth="460"/>
+                                    </CheckBox>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="170"/>
+                                            <ColumnDefinition Width="265"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LabelAiDeviceText" Text="" VerticalAlignment="Center" Foreground="{StaticResource TextBody}" FontSize="12.2"/>
+                                        <ComboBox x:Name="CfgAiDeviceComboBox" Grid.Column="1" SelectionChanged="AiSetting_Changed">
+                                            <ComboBoxItem x:Name="AiDevAuto" Tag="Auto" Content="Auto (GPU → NPU → CPU)"/>
+                                            <ComboBoxItem x:Name="AiDevGpu" Tag="GpuPreferred" Content="GPU Preferred (DirectML)"/>
+                                            <ComboBoxItem x:Name="AiDevNpu" Tag="NpuPreferred" Content="NPU Preferred (DirectML)"/>
+                                            <ComboBoxItem x:Name="AiDevCpu" Tag="CpuOnly" Content="CPU Only"/>
+                                        </ComboBox>
+                                    </Grid>
+
+                                    <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="11,9" Margin="0,0,0,16">
+                                        <StackPanel>
+                                            <TextBlock x:Name="AiActiveBackendText" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentGlow}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="AiDetectedHwText" Text="" FontSize="11" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border Height="1" Background="{StaticResource BorderHairline}" Margin="0,0,0,16"/>
+
                                     <!-- BURST THRESHOLDS -->
                                     <TextBlock x:Name="SecBurstText" Text="" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,10"/>
 
@@ -777,7 +833,7 @@
                             <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
                                 <StackPanel>
                                     <TextBlock x:Name="SecUpdatesText" Text="UPDATES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
-                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.4.2" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.6.0" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
                                     <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <CheckBox x:Name="CfgCheckUpdateStartupCheck" Content="" Margin="0,0,0,12"/>
                                     <WrapPanel>

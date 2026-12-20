@@ -55,6 +55,10 @@ public class ProcessWriteTracker
     public AlertSeverity CurrentStatus { get; set; } = AlertSeverity.Info;
     public string CurrentStatusText { get; set; } = "正常";
 
+    // Latest local AI classification verdict (in-memory only)
+    public AiAssessment? LastAiAssessment { get; set; }
+    public DateTime LastAiEvalTime { get; set; } = DateTime.MinValue;
+
     // Sliding window samples (kept up to 1 hour)
     public Queue<TimedWriteSample> Samples { get; } = new();
 
@@ -165,6 +169,7 @@ public class ProcessSnapshotView
     public string StatusText { get; init; } = "正常";
     public string TopFilePath { get; init; } = string.Empty;
     public List<FileWriteStat> TopFiles { get; init; } = new();
+    public AiAssessment? AiVerdict { get; init; }
 
     public string SpeedDisplay => Utils.FormatHelper.FormatSpeed(WriteBytesPerSec);
     public string Last1MinDisplay => Utils.FormatHelper.FormatBytes(Last1MinBytes);

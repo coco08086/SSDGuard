@@ -11,7 +11,11 @@ namespace SSDGuard.Services;
 /// </summary>
 public static class DiagnosisEngine
 {
-    public static DiagnosisResult Analyze(string processName, string executablePath, IReadOnlyList<FileWriteStat> topFiles)
+    public static DiagnosisResult Analyze(
+        string processName,
+        string executablePath,
+        IReadOnlyList<FileWriteStat> topFiles,
+        AiAssessment? aiVerdict = null)
     {
         string name = (processName ?? string.Empty).ToLowerInvariant();
         string path = (executablePath ?? string.Empty).ToLowerInvariant();
@@ -22,6 +26,8 @@ public static class DiagnosisEngine
         result.IsCriticalSystemProcess = ProcessActionService.IsCriticalSystemProcess(processName ?? string.Empty);
 
         EnrichWithPathHeuristics(result, filePaths, lang);
+        if (aiVerdict != null)
+            EnrichWithAiVerdict(result, aiVerdict, lang);
         return result;
     }
 
@@ -497,6 +503,33 @@ public static class DiagnosisEngine
                 "de" => "[Pfad-Signal] Crash-Dumps (.dmp) werden geschrieben → Prozess steckt in Absturz-Schleife!",
                 _ => "[路徑線索] 偵測到寫入崩潰傾印檔 (.dmp) → 程式正在反覆閃退重啟！"
             });
+        }
+    }
+
+    private static void EnrichWithAiVerdict(DiagnosisResult result, AiAssessment ai, string lang)
+    {
+        if (ai.PredictedClass == AiBehaviorClass.SuspiciousMalicious && ai.Confidence >= 0.75f)
+        {
+            result.PathSignals.Insert(0, lang switch
+            {
+                "zh-CN" => $"[本地 AI 警告] 高度疑似恶意写入（置信度 {ai.Confidence:0%}，签名：{ai.SignatureTrust}）→ 疑似未签名程序大量覆写个人文件或向 Temp 释放可执行文件！",
+                "en" => $"[Local AI Alert] Suspicious / Malicious Write Pattern ({ai.Confidence:0%} confidence, Signature: {ai.SignatureTrust}) → Possible ransomware document overwrite or unsigned Temp payload drop!",
+                "ja" => $"[ローカル AI 警告] 悪意ある書き込みの疑い（信頼度 {ai.Confidence:0%}、署名：{ai.SignatureTrust}）→ 未署名プロセスによる個人ファイルの大量上書き・ランサムウェア挙動の可能性！",
+                "ko" => $"[로컬 AI 경고] 악성 쓰기 의심 (신뢰도 {ai.Confidence:0%}, 서명: {ai.SignatureTrust}) → 미서명 프로세스의 개인 문서 대량 덮어쓰기 또는 Temp 실행 파일 생성 의심!",
+                "de" => $"[Lokale KI-Warnung] Verdächtiges / bösartiges Schreibmuster ({ai.Confidence:0%}, Signatur: {ai.SignatureTrust}) → Möglicher Ransomware-Zugriff auf persönliche Dateien!",
+                _ => $"[本地 AI 警告] 高度疑似惡意寫入（信心度 {ai.Confidence:0%}，簽章：{ai.SignatureTrust}）→ 疑似未簽章程式大量覆寫個人文件或在 Temp 釋放可執行檔！"
+            });
+
+            string urgentStep = lang switch
+            {
+                "zh-CN" => "【紧急】若你不认识此进程，请立刻点击「暂停进程」冻结它，检查下方被改写的个人文档路径，并执行 Windows 安全中心全盘扫描。",
+                "en" => "[URGENT] If you do not recognize this process, click 'Suspend' immediately to freeze it, inspect the target files below, disconnect network if ransomware is suspected, and run a Windows Security scan.",
+                "ja" => "【緊急】見覚えのないプロセスであれば直ちに「一時停止」で凍結し、下の書き込み先ファイルを確認のうえ、Windows セキュリティでフルスキャンを実行してください。",
+                "ko" => "[긴급] 알 수 없는 프로세스라면 즉시 '일시중지'로 동결하고 아래 대상 파일 경로를 확인한 뒤 Windows 보안 전체 검사를 실행하세요.",
+                "de" => "[DRINGEND] Falls der Prozess unbekannt ist, sofort 'Pausieren' klicken, betroffene Dateien prüfen und einen Windows-Security-Vollscan starten.",
+                _ => "【緊急】若不認識此程式，請立刻點選「暫停程序」將其凍結，檢查下方被覆寫的個人文件路徑，必要時中斷網路並執行 Windows 安全性完整掃描。"
+            };
+            result.Countermeasures.Insert(0, urgentStep);
         }
     }
 

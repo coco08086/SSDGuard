@@ -82,11 +82,14 @@ public class StorageService
                 {
                     store.TodayProcesses ??= new(StringComparer.OrdinalIgnoreCase);
                     store.DailyTotalBytesByDate ??= new();
+                    store.ProcessBaselines ??= new(StringComparer.OrdinalIgnoreCase);
                     store.RecentAlerts ??= new();
 
                     // Roll over day if needed
                     if (!string.Equals(store.DateKey, todayKey, StringComparison.Ordinal))
                     {
+                        PersonalHabitBaseline.RecordDayRollover(store);
+
                         long prevTotal = 0;
                         foreach (var p in store.TodayProcesses.Values)
                             prevTotal += p.TotalBytes;
@@ -128,6 +131,11 @@ public class StorageService
                     .OrderByDescending(kv => kv.Key)
                     .Take(35)
                     .ToDictionary(kv => kv.Key, kv => kv.Value),
+                ProcessBaselines = (history.ProcessBaselines ?? new())
+                    .OrderByDescending(kv => kv.Value.SampleDays)
+                    .ThenByDescending(kv => kv.Value.MeanDailyMB + kv.Value.PeakHourlyMB)
+                    .Take(200)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
                 RecentAlerts = history.RecentAlerts.Select(a => new AnomalyAlert
                 {
                     Id = a.Id,

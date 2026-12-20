@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace SSDGuard.Models;
 
@@ -25,6 +26,35 @@ public enum AnomalyType
     StealthSustainedTrickle
 }
 
+public enum AiExecutionDevice
+{
+    Auto,
+    GpuPreferred,
+    NpuPreferred,
+    CpuOnly
+}
+
+public enum AiBehaviorClass
+{
+    NormalInstall = 0,
+    GameRequired = 1,
+    NormalSystemOrCache = 2,
+    AbnormalWear = 3,
+    SuspiciousMalicious = 4
+}
+
+public class AiAssessment
+{
+    public AiBehaviorClass PredictedClass { get; init; }
+    public float Confidence { get; init; }
+    public float[] Probabilities { get; init; } = new float[5];
+    public float HabitAnomalyScore { get; init; }
+    public string SignatureTrust { get; init; } = string.Empty;
+    public string SignerName { get; init; } = string.Empty;
+    public string ActiveBackend { get; init; } = string.Empty;
+    public double InferenceMs { get; init; }
+}
+
 public class AppConfig
 {
     // Burst write thresholds
@@ -42,6 +72,8 @@ public class AppConfig
     public bool EnableSmartFilter { get; set; } = true;
     public bool RecordRoutineWarningsOnly { get; set; } = true;
     public bool OnlyMonitorSsd { get; set; } = false;
+    public bool EnableLocalAi { get; set; } = true;
+    public AiExecutionDevice AiDevicePreference { get; set; } = AiExecutionDevice.Auto;
     public int AlertCooldownMinutes { get; set; } = 15;
     public bool EnableNotifications { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
@@ -120,6 +152,8 @@ public class AnomalyAlert
     public double TodayTotalMB { get; set; }
     public List<FileWriteStat> TopFiles { get; set; } = new();
     public DiagnosisResult Diagnosis { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AiAssessment? AiVerdict { get; set; }
     public bool Acknowledged { get; set; }
 }
 
@@ -133,10 +167,19 @@ public class DailyProcessSummary
     public List<string> TopPaths { get; set; } = new();
 }
 
+public class ProcessBaselineStat
+{
+    public int SampleDays { get; set; }
+    public double MeanDailyMB { get; set; }
+    public double M2DailyMB { get; set; }
+    public double PeakHourlyMB { get; set; }
+}
+
 public class HistoryStore
 {
     public string DateKey { get; set; } = DateTime.Now.ToString("yyyy-MM-dd");
     public Dictionary<string, DailyProcessSummary> TodayProcesses { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, long> DailyTotalBytesByDate { get; set; } = new();
+    public Dictionary<string, ProcessBaselineStat> ProcessBaselines { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<AnomalyAlert> RecentAlerts { get; set; } = new();
 }

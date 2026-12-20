@@ -87,6 +87,8 @@ public partial class MainWindow : Window
     private string? _selectedProcessKey;
     private string? _lastInspectorDiagSig;
     private string? _lastInspectorFilesSig;
+    private string? _lastInspectorAiSig;
+    private AiAssessment? _lastSelectedInspectorAi;
     private AnomalyAlert? _selectedAlert;
     private int _currentSectionIndex;
     private bool _allowClose;
@@ -215,6 +217,7 @@ public partial class MainWindow : Window
         // Inspector
         InspPanelTitleText.Text = LocalizationService.T("InspTitle");
         InspectorEmptyHint.Text = LocalizationService.T("InspEmpty");
+        InspAiHeader.Text = LocalizationService.T("InspAiHeader");
         InspOpenExeBtn.Content = LocalizationService.T("BtnOpenExe");
         InspOpenTargetBtn.Content = LocalizationService.T("BtnOpenTarget");
         InspLowerIoBtn.Content = LocalizationService.T("BtnLowerIo");
@@ -261,6 +264,15 @@ public partial class MainWindow : Window
         BtnResetBg.Content = LocalizationService.T("BtnResetBg");
         LabelBlurText.Text = LocalizationService.T("LabelBlur");
         LabelScrimText.Text = LocalizationService.T("LabelScrim");
+
+        SecLocalAiText.Text = LocalizationService.T("SecLocalAi");
+        CfgEnableAiText.Text = LocalizationService.T("CheckEnableAi");
+        LabelAiDeviceText.Text = LocalizationService.T("LabelAiDevice");
+        AiDevAuto.Content = LocalizationService.T("AiDevAuto");
+        AiDevGpu.Content = LocalizationService.T("AiDevGpu");
+        AiDevNpu.Content = LocalizationService.T("AiDevNpu");
+        AiDevCpu.Content = LocalizationService.T("AiDevCpu");
+        RefreshAiStatusUi();
 
         SecBurstText.Text = LocalizationService.T("SecBurst");
         LblBurstSpeed.Text = LocalizationService.T("CfgBurstSpeed");
@@ -316,6 +328,7 @@ public partial class MainWindow : Window
         // Force inspector re-render on language change
         _lastInspectorDiagSig = null;
         _lastInspectorFilesSig = null;
+        _lastInspectorAiSig = null;
 
         // Refresh Tray & live views
         _tray.RefreshLanguage();
@@ -697,6 +710,55 @@ public partial class MainWindow : Window
 
         NavAlertBadge.Visibility = snap.TodayAnomalyCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         NavAlertBadgeText.Text = snap.TodayAnomalyCount.ToString();
+        RefreshAiStatusUi();
+    }
+
+    private void RefreshAiStatusUi()
+    {
+        var ai = _coordinator.AiService;
+        AiDetectedHwText.Text = LocalizationService.T("AiDetectedHwFmt", ai.GetHardwareSummary());
+
+        if (!_coordinator.Config.EnableLocalAi)
+        {
+            AiActiveBackendText.Text = LocalizationService.T("AiActiveDisabled");
+            AiActiveBackendText.Foreground = BrushTextDim;
+            RailAiStatusText.Text = LocalizationService.T("RailAiOff");
+            RailAiStatusText.Foreground = BrushTextDim;
+            return;
+        }
+
+        if (!ai.IsLoaded)
+        {
+            AiActiveBackendText.Text = LocalizationService.T("AiActiveLoading");
+            AiActiveBackendText.Foreground = BrushDotWarn;
+            RailAiStatusText.Text = LocalizationService.T("RailAiActive", "...");
+            RailAiStatusText.Foreground = BrushDotWarn;
+            return;
+        }
+
+        double kb = ai.ModelSizeBytes / 1024.0;
+        AiActiveBackendText.Text = LocalizationService.T("AiActiveBackendFmt", ai.ActiveBackendDescription, kb);
+        AiActiveBackendText.Foreground = BrushTextSignal;
+
+        string shortLabel = ai.ActiveBackendCode switch
+        {
+            "DirectML-GPU" => $"GPU · {ShortenDeviceName(ai.ActiveDeviceName)}",
+            "DirectML-NPU" => $"NPU · {ShortenDeviceName(ai.ActiveDeviceName)}",
+            _ => "CPU"
+        };
+        RailAiStatusText.Text = LocalizationService.T("RailAiActive", shortLabel);
+        RailAiStatusText.Foreground = BrushMint;
+    }
+
+    private static string ShortenDeviceName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "DirectML";
+        string s = name
+            .Replace("NVIDIA GeForce ", "", StringComparison.OrdinalIgnoreCase)
+            .Replace("AMD Radeon ", "Radeon ", StringComparison.OrdinalIgnoreCase)
+            .Replace("Intel(R) ", "Intel ", StringComparison.OrdinalIgnoreCase)
+            .Trim();
+        return s.Length > 18 ? s[..18] : s;
     }
 
     private void UpdateSparkline(List<double> speedsMBps)
@@ -893,9 +955,15 @@ public partial class MainWindow : Window
         InspKillBtn.IsEnabled = proc.IsRunning && !isCritical && proc.Pid > 4;
         InspOpenTargetBtn.IsEnabled = proc.TopFiles.Count > 0;
 
+        // Local ONNX AI Behavior Verdict Card
+        RenderInspectorAiCard(proc);
+
         // Only rebuild diagnosis / countermeasures controls when process, language, or top-file list actually changed!
+        string aiDiagTag = _lastSelectedInspectorAi != null
+            ? $"{_lastSelectedInspectorAi.PredictedClass}:{(int)(_lastSelectedInspectorAi.Confidence * 10)}"
+            : "none";
         string filesSig = $"{proc.ProcessKey}|{LocalizationService.CurrentLanguage}|{_coordinator.ActiveMode}|{string.Join(";", proc.TopFiles.Select(f => $"{f.FilePath}:{f.TotalBytes}:{f.RecentBytes}"))}";
-        string diagSig = $"{proc.ProcessKey}|{proc.Pid}|{LocalizationService.CurrentLanguage}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
+        string diagSig = $"{proc.ProcessKey}|{proc.Pid}|{LocalizationService.CurrentLanguage}|{aiDiagTag}|{string.Join(";", proc.TopFiles.Select(f => f.FilePath))}";
 
         if (!string.Equals(diagSig, _lastInspectorDiagSig, StringComparison.Ordinal))
         {
@@ -933,7 +1001,7 @@ public partial class MainWindow : Window
                 InspProcCmdLine.Visibility = Visibility.Collapsed;
             }
 
-            var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
+            var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles, _lastSelectedInspectorAi);
             InspDiagCategory.Text = diag.Category.ToUpperInvariant();
             InspDiagTitle.Text = diag.Title;
             InspDiagSummary.Text = diag.RootCauseSummary;
@@ -971,6 +1039,112 @@ public partial class MainWindow : Window
         {
             _lastInspectorFilesSig = filesSig;
             RenderTopFilesPanel(InspTopFilesPanel, proc.ProcessName, proc.TopFiles, _coordinator.ActiveMode == MonitoringMode.AdminEtw);
+        }
+    }
+
+    private void RenderInspectorAiCard(ProcessSnapshotView proc)
+    {
+        if (!_coordinator.Config.EnableLocalAi || !_coordinator.AiService.IsLoaded)
+        {
+            InspAiCard.Visibility = Visibility.Collapsed;
+            _lastSelectedInspectorAi = null;
+            _lastInspectorAiSig = null;
+            return;
+        }
+
+        string aiSig = $"{proc.ProcessKey}|{proc.Pid}|{LocalizationService.CurrentLanguage}|{_coordinator.AiService.ActiveBackendDescription}|{proc.Last1MinBytes / (512 * 1024)}|{proc.TodayTotalBytes / (10 * 1024 * 1024)}|{proc.TopFiles.Count}|{proc.TopFilePath}";
+        AiAssessment? ai = proc.AiVerdict;
+
+        if (string.Equals(aiSig, _lastInspectorAiSig, StringComparison.Ordinal) &&
+            _lastSelectedInspectorAi != null &&
+            (ai == null || (ai.PredictedClass == _lastSelectedInspectorAi.PredictedClass && Math.Abs(ai.Confidence - _lastSelectedInspectorAi.Confidence) < 0.01f)))
+        {
+            InspAiCard.Visibility = Visibility.Visible;
+            return;
+        }
+
+        ai ??= _coordinator.EvaluateProcessAiOnDemand(proc);
+        if (ai == null)
+        {
+            InspAiCard.Visibility = Visibility.Collapsed;
+            _lastSelectedInspectorAi = null;
+            return;
+        }
+
+        _lastSelectedInspectorAi = ai;
+        _lastInspectorAiSig = aiSig;
+        InspAiCard.Visibility = Visibility.Visible;
+
+        var accent = ai.PredictedClass switch
+        {
+            AiBehaviorClass.SuspiciousMalicious => BrushDotCrit,
+            AiBehaviorClass.AbnormalWear => BrushDotWarn,
+            AiBehaviorClass.GameRequired or AiBehaviorClass.NormalInstall => BrushMint,
+            _ => BrushTextReason
+        };
+
+        InspAiCard.BorderBrush = accent;
+        InspAiClassText.Text = LocalizationService.T($"AiClass_{ai.PredictedClass}");
+        InspAiClassText.Foreground = ai.PredictedClass is AiBehaviorClass.SuspiciousMalicious or AiBehaviorClass.AbnormalWear
+            ? accent : BrushTextPath;
+        InspAiConfText.Text = $"{ai.Confidence * 100f:0.0}%";
+        InspAiConfText.Foreground = accent;
+        InspAiBackendText.Text = $"{ShortenDeviceName(ai.ActiveBackend)} · {ai.InferenceMs:0.00} ms";
+
+        string sigText = LocalizationService.T($"AiSig_{ai.SignatureTrust}");
+        if (!string.IsNullOrWhiteSpace(ai.SignerName))
+            sigText += $" ({ai.SignerName})";
+        InspAiMetaText.Text = LocalizationService.T("InspAiMetaFmt", sigText, ai.HabitAnomalyScore * 100f);
+
+        InspAiBarsPanel.Children.Clear();
+        for (int c = 0; c < 5 && c < ai.Probabilities.Length; c++)
+        {
+            var cls = (AiBehaviorClass)c;
+            float p = ai.Probabilities[c];
+            bool isTop = cls == ai.PredictedClass;
+
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) });
+
+            var lbl = new TextBlock
+            {
+                Text = LocalizationService.T($"AiClass_{cls}"),
+                FontSize = 10.5,
+                Foreground = isTop ? BrushTextPath : BrushTextDim,
+                FontWeight = isTop ? FontWeights.SemiBold : FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(lbl, 0);
+            row.Children.Add(lbl);
+
+            var track = new Grid { Height = 5, Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            track.Children.Add(new Border { Background = FreezeBrushArgb(26, 217, 236, 241), CornerRadius = new CornerRadius(1) });
+            track.Children.Add(new Border
+            {
+                Background = isTop ? accent : BrushTextDim,
+                CornerRadius = new CornerRadius(1),
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                Width = Math.Max(2, p * 110.0)
+            });
+            Grid.SetColumn(track, 1);
+            row.Children.Add(track);
+
+            var pct = new TextBlock
+            {
+                Text = $"{p * 100f:0}%",
+                FontSize = 10.3,
+                FontFamily = MonoFont,
+                Foreground = isTop ? accent : BrushTextDim,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(pct, 2);
+            row.Children.Add(pct);
+
+            InspAiBarsPanel.Children.Add(row);
         }
     }
 
@@ -1097,7 +1271,7 @@ public partial class MainWindow : Window
         AlertDetailPanel.Visibility = Visibility.Visible;
 
         // Re-analyze in active UI language for live localized countermeasures
-        var diag = DiagnosisEngine.Analyze(alert.ProcessName, alert.ExecutablePath, alert.TopFiles);
+        var diag = DiagnosisEngine.Analyze(alert.ProcessName, alert.ExecutablePath, alert.TopFiles, alert.AiVerdict);
 
         AlertDetailTitle.Text = $"{alert.ProcessName} — {FormatHelper.FormatAnomalyType(alert.AnomalyType)}";
         AlertDetailMeta.Text =
@@ -1143,6 +1317,15 @@ public partial class MainWindow : Window
             CfgSmartFilterCheck.IsChecked = cfg.EnableSmartFilter;
             CfgRoutineCheck.IsChecked = cfg.RecordRoutineWarningsOnly;
             CfgOnlySsdCheck.IsChecked = cfg.OnlyMonitorSsd;
+            CfgEnableAiCheck.IsChecked = cfg.EnableLocalAi;
+            CfgAiDeviceComboBox.SelectedIndex = cfg.AiDevicePreference switch
+            {
+                AiExecutionDevice.GpuPreferred => 1,
+                AiExecutionDevice.NpuPreferred => 2,
+                AiExecutionDevice.CpuOnly => 3,
+                _ => 0
+            };
+            CfgAiDeviceComboBox.IsEnabled = cfg.EnableLocalAi;
             CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
@@ -1200,6 +1383,41 @@ public partial class MainWindow : Window
         _coordinator.Config.UseSoftwareRendering = CfgSoftwareRenderingCheck.IsChecked == true;
         ApplyRenderingMode();
         _coordinator.UpdateConfig(_coordinator.Config);
+    }
+
+    private async void AiSetting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingSettings || CfgEnableAiCheck == null || CfgAiDeviceComboBox == null) return;
+
+        bool enabled = CfgEnableAiCheck.IsChecked == true;
+        var pref = CfgAiDeviceComboBox.SelectedIndex switch
+        {
+            1 => AiExecutionDevice.GpuPreferred,
+            2 => AiExecutionDevice.NpuPreferred,
+            3 => AiExecutionDevice.CpuOnly,
+            _ => AiExecutionDevice.Auto
+        };
+
+        CfgAiDeviceComboBox.IsEnabled = enabled;
+        _coordinator.Config.EnableLocalAi = enabled;
+        _coordinator.Config.AiDevicePreference = pref;
+
+        if (enabled)
+        {
+            AiActiveBackendText.Text = LocalizationService.T("AiActiveLoading");
+            AiActiveBackendText.Foreground = BrushDotWarn;
+        }
+
+        await Task.Run(() => _coordinator.UpdateConfig(_coordinator.Config));
+
+        _lastInspectorAiSig = null;
+        _lastInspectorDiagSig = null;
+        RefreshAiStatusUi();
+        if (_latestSnapshot != null && _currentSectionIndex == 0)
+            UpdateSelectedInspector(_latestSnapshot);
+
+        string statusLabel = enabled ? _coordinator.AiService.ActiveBackendDescription : LocalizationService.T("RailAiOff");
+        SetFooterStatus(LocalizationService.T("StatusAiSwitched", statusLabel));
     }
 
     private void BgControl_Changed(object sender, RoutedEventArgs e)
@@ -1375,11 +1593,11 @@ public partial class MainWindow : Window
         var proc = GetSelectedProcess();
         if (proc == null) return;
 
-        var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles);
+        var diag = DiagnosisEngine.Analyze(proc.ProcessName, proc.ExecutablePath, proc.TopFiles, _lastSelectedInspectorAi);
         string report = ProcessActionService.BuildDiagnosticReport(
             proc.ProcessName, proc.Pid, proc.ExecutablePath,
             proc.WriteBytesPerSec, proc.Last1MinBytes, proc.Last1HourBytes, proc.TodayTotalBytes,
-            proc.TopFiles, diag, _coordinator.ActiveMode);
+            proc.TopFiles, diag, _coordinator.ActiveMode, _lastSelectedInspectorAi);
 
         System.Windows.Clipboard.SetText(report);
         SetFooterStatus(LocalizationService.T("StatusCopied"));
@@ -1426,14 +1644,14 @@ public partial class MainWindow : Window
     private void AlertCopyReport_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedAlert == null) return;
-        var diag = DiagnosisEngine.Analyze(_selectedAlert.ProcessName, _selectedAlert.ExecutablePath, _selectedAlert.TopFiles);
+        var diag = DiagnosisEngine.Analyze(_selectedAlert.ProcessName, _selectedAlert.ExecutablePath, _selectedAlert.TopFiles, _selectedAlert.AiVerdict);
         string report = ProcessActionService.BuildDiagnosticReport(
             _selectedAlert.ProcessName, _selectedAlert.Pid, _selectedAlert.ExecutablePath,
             _selectedAlert.CurrentSpeedMBps * 1024 * 1024,
             (long)(_selectedAlert.Last1MinMB * 1024 * 1024),
             (long)(_selectedAlert.Last1HourMB * 1024 * 1024),
             (long)(_selectedAlert.TodayTotalMB * 1024 * 1024),
-            _selectedAlert.TopFiles, diag, _coordinator.ActiveMode);
+            _selectedAlert.TopFiles, diag, _coordinator.ActiveMode, _selectedAlert.AiVerdict);
 
         System.Windows.Clipboard.SetText(report);
         SetFooterStatus(LocalizationService.T("StatusCopied"));
@@ -1475,6 +1693,14 @@ public partial class MainWindow : Window
         cfg.EnableSmartFilter = CfgSmartFilterCheck.IsChecked == true;
         cfg.RecordRoutineWarningsOnly = CfgRoutineCheck.IsChecked == true;
         cfg.OnlyMonitorSsd = CfgOnlySsdCheck.IsChecked == true;
+        cfg.EnableLocalAi = CfgEnableAiCheck.IsChecked == true;
+        cfg.AiDevicePreference = CfgAiDeviceComboBox.SelectedIndex switch
+        {
+            1 => AiExecutionDevice.GpuPreferred,
+            2 => AiExecutionDevice.NpuPreferred,
+            3 => AiExecutionDevice.CpuOnly,
+            _ => AiExecutionDevice.Auto
+        };
         cfg.EnableNotifications = CfgNotifyCheck.IsChecked == true;
         cfg.MinimizeToTrayOnClose = CfgTrayCloseCheck.IsChecked == true;
         cfg.StartMinimized = CfgStartMinCheck.IsChecked == true;

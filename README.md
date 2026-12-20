@@ -19,6 +19,10 @@
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
   - Fresh writes only. Hourly and daily repeats need another threshold's worth of data after the previous alert. One continuous trickle generates one event unless risk increases. Cooldown, early escalation on doubled volume, whitelist and 1-hour snooze are supported.
+- **Built-in Local AI Write-Behavior Classifier (ONNX Runtime DirectML) / 內建本地 AI 行為分類引擎（免外部外掛、可一鍵開關）**
+  - Runs an ultra-compact built-in ONNX neural behavior classifier (`~16 KB` model, zero Ollama/cloud dependency) paired with offline Authenticode signature verification (`WinVerifyTrust`) and an online Welford personal habit baseline.
+  - Classifies active writers into 5 categories: **Normal Install/Update**, **Game Required Write** (e.g., Steam, Apex Legends, VRChat, Shader Cache), **Normal System/Cache**, **Abnormal SSD Wear**, and **Suspicious/Malicious** (proactive Critical alert on unsigned mass personal-document overwrites or Temp payload drops).
+  - Supports **Master ON/OFF Toggle** and live **Hardware Acceleration Priority** in Settings: `Auto (GPU → NPU → CPU)`, `GPU Preferred (DirectML)`, `NPU Preferred (DirectML → GPU → CPU)`, or `CPU Only` (zero GPU usage while gaming).
 - **Smart Write-Intent Classifier & Noise Filter / 智慧寫入意圖判斷與降噪**
   - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).
   - Automatically suppresses false-positive alerts from routine installers (`setup`/`updater`), user downloads, and normal Windows Cache Manager flushes while prioritizing real SSD killers.

@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SSDGuard.Models;
+using SSDGuard.Native;
 using SSDGuard.Utils;
 using SSDGuard.Services;
 
@@ -287,6 +288,15 @@ public static class SelfTestRunner
         catch (Exception ex)
         {
             results.Add(("DIAG-01", false, ex.ToString()));
+        }
+
+        try
+        {
+            TestLocalAiPipeline(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("AI-SUITE", false, ex.ToString()));
         }
 
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
@@ -1016,5 +1026,144 @@ public static class SelfTestRunner
 
         results.Add(("DIAG-01", failures.Count == 0,
             failures.Count == 0 ? $"{services.Length} services x {LocalizationService.SupportedLanguages.Count} languages OK" : string.Join(", ", failures)));
+    }
+
+    private static void TestLocalAiPipeline(List<(string Name, bool Passed, string Detail)> results)
+    {
+        const long MB = 1024 * 1024;
+
+        using var ai = new LocalAiInferenceService();
+
+        // AI-01: Model load (Auto -> DirectML GPU/NPU or CPU), live switch to CpuOnly, live disable & reload
+        bool autoOk = ai.Configure(true, AiExecutionDevice.Auto) && ai.IsLoaded;
+        string autoBackend = ai.ActiveBackendDescription;
+        bool cpuOk = ai.Configure(true, AiExecutionDevice.CpuOnly) && ai.IsLoaded && ai.ActiveBackendCode == "CPU";
+        bool offOk = ai.Configure(false, AiExecutionDevice.Auto) && !ai.IsLoaded && !ai.IsEnabled;
+        bool reloadOk = ai.Configure(true, AiExecutionDevice.Auto) && ai.IsLoaded;
+        results.Add(("AI-01", autoOk && cpuOk && offOk && reloadOk,
+            $"auto={autoBackend}, cpuSwitch={cpuOk}, off={offOk}, reload={reloadOk}, hw=[{ai.GetHardwareSummary()}]"));
+
+        // AI-02: All 5 behavior archetypes classify accurately
+        var installFiles = new List<FileWriteStat>
+        {
+            new() { FilePath = @"C:\Program Files\MyApp\app.exe", TotalBytes = 320 * MB, RecentBytes = 320 * MB, WriteCount = 1200 },
+            new() { FilePath = @"C:\Program Files\MyApp\core.dll", TotalBytes = 140 * MB, RecentBytes = 140 * MB, WriteCount = 600 }
+        };
+        var rInstall = ai.Evaluate("setup", @"C:\Users\u\Downloads\MyAppSetup.exe", installFiles,
+            65, 220, 460, 460, 0.46, 0, null, new SignatureInfo(SignatureTrustLevel.TrustedVendor, "Trusted Publisher"));
+
+        var gameFiles = new List<FileWriteStat>
+        {
+            new() { FilePath = @"C:\Users\u\AppData\LocalLow\VRChat\VRChat\Cache-WindowsPlayer\wrld_123\__data", TotalBytes = 280 * MB, RecentBytes = 280 * MB, WriteCount = 900 },
+            new() { FilePath = @"C:\Users\u\AppData\Local\NVIDIA\DXCache\96eda91c.nvph", TotalBytes = 90 * MB, RecentBytes = 90 * MB, WriteCount = 300 }
+        };
+        var rGame = ai.Evaluate("VRChat", @"C:\Program Files (x86)\Steam\steamapps\common\VRChat\VRChat.exe", gameFiles,
+            42, 180, 370, 820, 1.2, 2, null, new SignatureInfo(SignatureTrustLevel.TrustedVendor, "VRChat Inc."));
+
+        var sysFiles = new List<FileWriteStat>
+        {
+            new() { FilePath = @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Cache\Cache_Data\f_0001a", TotalBytes = 28 * MB, RecentBytes = 28 * MB, WriteCount = 140 }
+        };
+        var rSys = ai.Evaluate("chrome", @"C:\Program Files\Google\Chrome\Application\chrome.exe", sysFiles,
+            3.5, 45, 28, 120, 0.4, 0, null, new SignatureInfo(SignatureTrustLevel.TrustedVendor, "Google LLC"));
+
+        var wearFiles = new List<FileWriteStat>
+        {
+            new() { FilePath = @"C:\ProgramData\NordVPN\Logs\service.log", TotalBytes = 680 * MB, RecentBytes = 220 * MB, WriteCount = 4800 }
+        };
+        var rWear = ai.Evaluate("nordvpn-service", @"C:\Program Files\NordVPN\nordvpn-service.exe", wearFiles,
+            18, 650, 220, 1200, 3.8, 22, null, new SignatureInfo(SignatureTrustLevel.TrustedVendor, "Nordsec"));
+
+        var malFiles = new List<FileWriteStat>();
+        for (int i = 0; i < 40; i++)
+        {
+            malFiles.Add(new FileWriteStat
+            {
+                FilePath = $@"C:\Users\u\Documents\report_{i:D2}.docx",
+                TotalBytes = 4 * MB,
+                RecentBytes = 4 * MB,
+                WriteCount = 40
+            });
+        }
+        var rMal = ai.Evaluate("cryptx_unknown", @"C:\Users\u\AppData\Local\Temp\cryptx_unknown.exe", malFiles,
+            55, 950, 160, 160, 0.25, 0, null, new SignatureInfo(SignatureTrustLevel.Unsigned, ""));
+
+        bool classesOk = rInstall?.PredictedClass == AiBehaviorClass.NormalInstall &&
+                         rGame?.PredictedClass == AiBehaviorClass.GameRequired &&
+                         rSys?.PredictedClass == AiBehaviorClass.NormalSystemOrCache &&
+                         rWear?.PredictedClass == AiBehaviorClass.AbnormalWear &&
+                         rMal?.PredictedClass == AiBehaviorClass.SuspiciousMalicious;
+        results.Add(("AI-02", classesOk,
+            $"install={rInstall?.PredictedClass}({rInstall?.Confidence:0.00}), game={rGame?.PredictedClass}({rGame?.Confidence:0.00}), sys={rSys?.PredictedClass}({rSys?.Confidence:0.00}), wear={rWear?.PredictedClass}({rWear?.Confidence:0.00}), mal={rMal?.PredictedClass}({rMal?.Confidence:0.00}), ms={rMal?.InferenceMs:0.00}"));
+
+        // AI-03: Offline Authenticode SignatureVerifier against a real Windows binary
+        string notepad = Path.Combine(Environment.SystemDirectory, "notepad.exe");
+        var sigInfo = SignatureVerifier.Verify(notepad, "notepad");
+        results.Add(("AI-03", sigInfo.Trust == SignatureTrustLevel.Microsoft,
+            $"file={notepad}, trust={sigInfo.Trust}, signer={sigInfo.SignerName}"));
+
+        // AI-04: PersonalHabitBaseline Welford online learning & spike deviation
+        var hist = new HistoryStore();
+        for (int d = 0; d < 5; d++)
+        {
+            hist.TodayProcesses["mytool"] = new DailyProcessSummary { ProcessName = "mytool", TotalBytes = (100 + d * 10) * MB };
+            PersonalHabitBaseline.RecordDayRollover(hist);
+        }
+        PersonalHabitBaseline.ObserveHourlyPeak(hist, "mytool", 80);
+        float normalHabit = PersonalHabitBaseline.ComputeAnomalyScore(hist, "mytool", 2, 30, 110);
+        float spikeHabit = PersonalHabitBaseline.ComputeAnomalyScore(hist, "mytool", 80, 900, 4200);
+        results.Add(("AI-04", normalHabit < 0.20f && spikeHabit > 0.65f,
+            $"normalScore={normalHabit:0.00}, spikeScore={spikeHabit:0.00}"));
+
+        // AI-05: AnomalyDetector honors EnableLocalAi master switch + proactive malicious catch & game suppression
+        var detector = new AnomalyDetector();
+        var cfgOff = new AppConfig { EnableLocalAi = false, EnableSmartFilter = true, BurstPerMinuteMB = 150 };
+        var cfgOn = new AppConfig { EnableLocalAi = true, EnableSmartFilter = true, BurstPerMinuteMB = 150 };
+
+        // Create a real unsigned temp file so SignatureVerifier classifies it accurately as Unsigned!
+        string fakeExe = Path.Combine(Path.GetTempPath(), $"ssdguard_fake_unsigned_{Guid.NewGuid():N}.exe");
+        try
+        {
+            File.WriteAllBytes(fakeExe, new byte[256]);
+            var tMalOff = new ProcessWriteTracker("cryptx_test", 7701)
+            {
+                ExecutablePath = fakeExe,
+                WriteBytesPerSec = 5 * MB,
+                Last1MinBytes = 40 * MB, // intentionally below 150 MB/min burst threshold!
+                Last1HourBytes = 40 * MB,
+                TodayTotalBytes = 40 * MB,
+                WriteOpsPerSec = 450
+            };
+            for (int i = 0; i < 32; i++)
+                tMalOff.RecordFileWrite($@"C:\Users\u\Documents\secret_{i:D2}.docx", 2 * MB, 20, DateTime.Now);
+
+            var alertWhenOff = detector.Evaluate(tMalOff, cfgOff, 2, ai, hist);
+
+            var tMalOn = new ProcessWriteTracker("cryptx_test2", 7702)
+            {
+                ExecutablePath = fakeExe,
+                WriteBytesPerSec = 5 * MB,
+                Last1MinBytes = 40 * MB,
+                Last1HourBytes = 40 * MB,
+                TodayTotalBytes = 40 * MB,
+                WriteOpsPerSec = 450
+            };
+            for (int i = 0; i < 32; i++)
+                tMalOn.RecordFileWrite($@"C:\Users\u\Documents\secret_{i:D2}.docx", 2 * MB, 20, DateTime.Now);
+
+            var alertWhenOn = detector.Evaluate(tMalOn, cfgOn, 2, ai, hist);
+
+            bool ok5 = alertWhenOff == null &&
+                       tMalOff.LastAiAssessment == null &&
+                       alertWhenOn != null &&
+                       alertWhenOn.Severity == AlertSeverity.Critical &&
+                       alertWhenOn.AiVerdict?.PredictedClass == AiBehaviorClass.SuspiciousMalicious;
+            results.Add(("AI-05", ok5,
+                $"offAlert={alertWhenOff?.Severity.ToString() ?? "null"}, onAlert={alertWhenOn?.Severity.ToString() ?? "null"}, onClass={alertWhenOn?.AiVerdict?.PredictedClass}({alertWhenOn?.AiVerdict?.Confidence:0.00})"));
+        }
+        finally
+        {
+            try { if (File.Exists(fakeExe)) File.Delete(fakeExe); } catch { }
+        }
     }
 }
