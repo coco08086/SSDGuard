@@ -944,6 +944,41 @@ public static class SelfTestRunner
             Record("SYS-USER-LOG", a != null && a.Severity >= AlertSeverity.Warning,
                 $"severity={a?.Severity.ToString() ?? "null"}");
         }
+
+        // ATTR-01..05: BufferedWriteAttributor maps delayed System (PID 4) flushes back to real app while protecting kernel files
+        {
+            var attr = new BufferedWriteAttributor(ttlSeconds: 90);
+            long t0 = DateTime.UtcNow.Ticks;
+            string discordFile = @"C:\Users\u\AppData\Roaming\Discord\Cache\f_00012";
+            attr.RecordUserFileWrite(0xABCD, discordFile, 23456, "Discord", discordExe, t0);
+
+            // Exact FileKey match 3s later
+            bool m1 = attr.TryResolveFlushedWriter(4, 0xABCD, discordFile, out var w1, t0 + TimeSpan.FromSeconds(3).Ticks);
+            Record("ATTR-01", m1 && w1.Pid == 23456 && w1.ProcessName == "Discord", $"matched={m1}, writer={w1.ProcessName}({w1.Pid})");
+
+            // Path fallback when Lazy Writer flushes via a different FileObject (0x9999)
+            bool m2 = attr.TryResolveFlushedWriter(4, 0x9999, discordFile, out var w2, t0 + TimeSpan.FromSeconds(5).Ticks);
+            Record("ATTR-02", m2 && w2.Pid == 23456 && w2.ProcessName == "Discord", $"matched={m2}, writer={w2.ProcessName}({w2.Pid})");
+
+            // Expired entry (> 90s) falls back to System
+            bool m3 = attr.TryResolveFlushedWriter(4, 0xABCD, discordFile, out _, t0 + TimeSpan.FromSeconds(120).Ticks);
+            Record("ATTR-03", !m3, $"expiredMatched={m3}");
+
+            // Kernel / NTFS / pagefile / SVI / Registry hive paths stay protected under System
+            attr.RecordUserFileWrite(0x1111, @"C:\pagefile.sys", 30001, "evil", @"C:\evil.exe", t0);
+            attr.RecordUserFileWrite(0x2222, @"C:\$LogFile", 30001, "evil", @"C:\evil.exe", t0);
+            attr.RecordUserFileWrite(0x3333, @"C:\System Volume Information\snap", 30001, "evil", @"C:\evil.exe", t0);
+            attr.RecordUserFileWrite(0x4444, @"C:\Windows\System32\config\SYSTEM", 30001, "evil", @"C:\evil.exe", t0);
+            bool p1 = attr.TryResolveFlushedWriter(4, 0x1111, @"C:\pagefile.sys", out _, t0 + 10);
+            bool p2 = attr.TryResolveFlushedWriter(4, 0x2222, @"C:\$LogFile", out _, t0 + 10);
+            bool p3 = attr.TryResolveFlushedWriter(4, 0x3333, @"C:\System Volume Information\snap", out _, t0 + 10);
+            bool p4 = attr.TryResolveFlushedWriter(4, 0x4444, @"C:\Windows\System32\config\SYSTEM", out _, t0 + 10);
+            Record("ATTR-04", !p1 && !p2 && !p3 && !p4, $"pagefile={p1}, logfile={p2}, svi={p3}, hive={p4}");
+
+            // Direct non-System PID is never overwritten
+            bool m5 = attr.TryResolveFlushedWriter(9999, 0xABCD, discordFile, out _, t0 + 10);
+            Record("ATTR-05", !m5, $"directPidOverwritten={m5}");
+        }
     }
 
     private static void TestDiagnosisCoverage(List<(string Name, bool Passed, string Detail)> results)

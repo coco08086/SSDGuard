@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.3" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.5.4" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -219,9 +219,9 @@
                     <!-- ================= VIEW 0: LIVE MONITOR & INSPECTOR ================= -->
                     <Grid x:Name="ViewMonitor" Grid.Row="1" Visibility="Visible">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.5*"/>
+                            <ColumnDefinition Width="1.65*"/>
                             <ColumnDefinition Width="14"/>
-                            <ColumnDefinition Width="1.0*"/>
+                            <ColumnDefinition Width="0.95*"/>
                         </Grid.ColumnDefinitions>
 
                         <Border Grid.Column="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="12">
@@ -259,8 +259,14 @@
                                           VirtualizingPanel.ScrollUnit="Pixel" utils:SmoothScrollBehavior.IsEnabled="True"
                                           SelectionChanged="ProcessGrid_SelectionChanged">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn x:Name="ColProcName" Header="程式名稱" Binding="{Binding ProcessName}" Width="142"/>
-                                        <DataGridTextColumn x:Name="ColProcPid" Header="PID" Binding="{Binding Pid}" Width="58">
+                                        <DataGridTextColumn x:Name="ColProcName" Header="程式名稱" Binding="{Binding ProcessName}" Width="148">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProcPid" Header="PID" Binding="{Binding Pid}" Width="62">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="FontFamily" Value="Consolas"/>
@@ -268,7 +274,7 @@
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn x:Name="ColProcSpeed" Header="即時寫速" Binding="{Binding SpeedDisplay}" Width="88">
+                                        <DataGridTextColumn x:Name="ColProcSpeed" Header="即時寫速" Binding="{Binding SpeedDisplay}" Width="104">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="FontFamily" Value="Consolas"/>
@@ -276,21 +282,21 @@
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn x:Name="ColProc1Min" Header="近 1 分" Binding="{Binding Last1MinDisplay}" Width="80">
+                                        <DataGridTextColumn x:Name="ColProc1Min" Header="近 1 分" Binding="{Binding Last1MinDisplay}" Width="92">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="FontFamily" Value="Consolas"/>
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn x:Name="ColProc1Hour" Header="近 1 時" Binding="{Binding Last1HourDisplay}" Width="80">
+                                        <DataGridTextColumn x:Name="ColProc1Hour" Header="近 1 時" Binding="{Binding Last1HourDisplay}" Width="96">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="FontFamily" Value="Consolas"/>
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn x:Name="ColProcToday" Header="今日累計" Binding="{Binding TodayTotalDisplay}" Width="84">
+                                        <DataGridTextColumn x:Name="ColProcToday" Header="今日累計" Binding="{Binding TodayTotalDisplay}" Width="96">
                                             <DataGridTextColumn.ElementStyle>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="FontFamily" Value="Consolas"/>
@@ -298,8 +304,20 @@
                                                 </Style>
                                             </DataGridTextColumn.ElementStyle>
                                         </DataGridTextColumn>
-                                        <DataGridTextColumn x:Name="ColProcStatus" Header="狀態" Binding="{Binding StateBadge}" Width="68"/>
-                                        <DataGridTextColumn x:Name="ColProcFile" Header="寫入目標檔案" Binding="{Binding TopFileShort}" Width="*"/>
+                                        <DataGridTextColumn x:Name="ColProcStatus" Header="狀態" Binding="{Binding StateBadge}" Width="84">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
+                                        <DataGridTextColumn x:Name="ColProcFile" Header="寫入目標檔案" Binding="{Binding TopFileShort}" Width="*" MinWidth="140">
+                                            <DataGridTextColumn.ElementStyle>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                </Style>
+                                            </DataGridTextColumn.ElementStyle>
+                                        </DataGridTextColumn>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </Grid>

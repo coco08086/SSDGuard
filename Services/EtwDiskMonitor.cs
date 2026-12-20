@@ -33,6 +33,8 @@ public sealed class EtwDiskMonitor : IDisposable
     private readonly object _batchLock = new();
     private Dictionary<int, EtwWriteBatchItem> _pendingByPid = new();
     private readonly ConcurrentDictionary<int, (string Name, string Path, DateTime LastChecked)> _procInfoCache = new();
+    private readonly BufferedWriteAttributor _attributor = new();
+    private readonly int _selfPid = Environment.ProcessId;
     private bool _disposed;
 
     public bool IsRunning { get; private set; }
@@ -72,8 +74,23 @@ public sealed class EtwDiskMonitor : IDisposable
             _session.EnableKernelProvider(
                 KernelTraceEventParser.Keywords.DiskIO |
                 KernelTraceEventParser.Keywords.DiskFileIO |
+                KernelTraceEventParser.Keywords.FileIO |
                 KernelTraceEventParser.Keywords.FileIOInit |
                 KernelTraceEventParser.Keywords.Process);
+
+            // Track which real user-mode process dirtied each file so delayed System (PID 4) cache flushes
+            // in DiskIOWrite are accurately attributed back to the real app (Antigravity, Discord, QQ, Spotify, etc.).
+            _session.Source.Kernel.FileIOWrite += data =>
+            {
+                int writerPid = data.ProcessID;
+                if (writerPid <= 4 || writerPid == _selfPid || data.IoSize <= 0) return;
+
+                string filePath = DevicePathMapper.NormalizePath(data.FileName);
+                if (BufferedWriteAttributor.IsProtectedKernelPath(filePath)) return;
+
+                string writerName = ResolveProcessName(writerPid, data.ProcessName, out string writerExe);
+                _attributor.RecordUserFileWrite(data.FileKey, filePath, writerPid, writerName, writerExe);
+            };
 
             _session.Source.Kernel.DiskIOWrite += data =>
             {
@@ -88,7 +105,19 @@ public sealed class EtwDiskMonitor : IDisposable
                     !DiskTopologyService.ShouldIncludeSsdWrite(data.DiskNumber, filePath))
                     return;
 
-                string procName = ResolveProcessName(pid, data.ProcessName, out string exePath);
+                string procName;
+                string exePath;
+                if (pid <= 4 && _attributor.TryResolveFlushedWriter(pid, data.FileKey, filePath, out var attributed))
+                {
+                    if (attributed.Pid == _selfPid) return;
+                    pid = attributed.Pid;
+                    procName = attributed.ProcessName;
+                    exePath = attributed.ExecutablePath;
+                }
+                else
+                {
+                    procName = ResolveProcessName(pid, data.ProcessName, out exePath);
+                }
 
                 lock (_batchLock)
                 {
@@ -255,6 +284,7 @@ public sealed class EtwDiskMonitor : IDisposable
 
         _session = null;
         IsRunning = false;
+        _attributor.Clear();
     }
 
     public void Dispose()
