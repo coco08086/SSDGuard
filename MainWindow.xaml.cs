@@ -93,6 +93,7 @@ public partial class MainWindow : Window
     private int _currentSectionIndex;
     private bool _allowClose;
     private bool _isLoadingSettings;
+    private bool _isConfiguringAi;
     private bool _isUpdatingGridSelection;
     private bool _isCheckingUpdate;
     private UpdateCheckResult? _latestUpdateResult;
@@ -272,6 +273,7 @@ public partial class MainWindow : Window
         AiDevGpu.Content = LocalizationService.T("AiDevGpu");
         AiDevNpu.Content = LocalizationService.T("AiDevNpu");
         AiDevCpu.Content = LocalizationService.T("AiDevCpu");
+        BtnDeleteAiModel.Content = LocalizationService.T("BtnDeleteAiModel");
         RefreshAiStatusUi();
 
         SecBurstText.Text = LocalizationService.T("SecBurst");
@@ -716,12 +718,55 @@ public partial class MainWindow : Window
     private void RefreshAiStatusUi()
     {
         var ai = _coordinator.AiService;
-        AiDetectedHwText.Text = LocalizationService.T("AiDetectedHwFmt", ai.GetHardwareSummary());
+        double kb = (ai.ModelSizeBytes > 0 ? ai.ModelSizeBytes : AiModelManager.ExpectedSizeBytes) / 1024.0;
+        bool enabled = _coordinator.Config.EnableLocalAi;
+        var selectedPref = _coordinator.Config.AiDevicePreference;
 
-        if (!_coordinator.Config.EnableLocalAi)
+        AiModelSpecText.Text = LocalizationService.T(
+            "AiModelSpecFmt",
+            AiModelManager.ModelDisplayName,
+            AiModelManager.ModelArchitecture,
+            kb);
+
+        string tier = ai.PredictBackendTier(selectedPref);
+        string perfBase = tier switch
         {
-            AiActiveBackendText.Text = LocalizationService.T("AiActiveDisabled");
-            AiActiveBackendText.Foreground = BrushTextDim;
+            "DirectML-GPU" => LocalizationService.T("AiPerfGpu"),
+            "DirectML-NPU" => LocalizationService.T("AiPerfNpu"),
+            _ => LocalizationService.T("AiPerfCpu")
+        };
+
+        if (!enabled)
+        {
+            AiPerfEstimateText.Text = perfBase + "\n" + LocalizationService.T("AiPerfIdleSuffix");
+        }
+        else if (ai.IsLoaded && ai.TotalInferenceCount > 0)
+        {
+            AiPerfEstimateText.Text = perfBase + LocalizationService.T("AiPerfLiveSuffix", ai.AverageInferenceMs, ai.TotalInferenceCount);
+        }
+        else
+        {
+            AiPerfEstimateText.Text = perfBase;
+        }
+
+        AiDetectedHwText.Text = LocalizationService.T("AiDetectedHwFmt", ai.GetHardwareSummary());
+        BtnDeleteAiModel.Visibility = ai.IsModelDownloaded ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_isConfiguringAi)
+            return;
+
+        if (!enabled)
+        {
+            if (!ai.IsModelDownloaded)
+            {
+                AiActiveBackendText.Text = LocalizationService.T("AiStatusNotDownloaded", kb);
+                AiActiveBackendText.Foreground = BrushTextReason;
+            }
+            else
+            {
+                AiActiveBackendText.Text = LocalizationService.T("AiActiveDisabled");
+                AiActiveBackendText.Foreground = BrushTextDim;
+            }
             RailAiStatusText.Text = LocalizationService.T("RailAiOff");
             RailAiStatusText.Foreground = BrushTextDim;
             return;
@@ -729,14 +774,15 @@ public partial class MainWindow : Window
 
         if (!ai.IsLoaded)
         {
-            AiActiveBackendText.Text = LocalizationService.T("AiActiveLoading");
+            AiActiveBackendText.Text = ai.IsModelDownloaded
+                ? LocalizationService.T("AiActiveLoading")
+                : LocalizationService.T("AiStatusNotDownloaded", kb);
             AiActiveBackendText.Foreground = BrushDotWarn;
             RailAiStatusText.Text = LocalizationService.T("RailAiActive", "...");
             RailAiStatusText.Foreground = BrushDotWarn;
             return;
         }
 
-        double kb = ai.ModelSizeBytes / 1024.0;
         AiActiveBackendText.Text = LocalizationService.T("AiActiveBackendFmt", ai.ActiveBackendDescription, kb);
         AiActiveBackendText.Foreground = BrushTextSignal;
 
@@ -1096,6 +1142,15 @@ public partial class MainWindow : Window
             sigText += $" ({ai.SignerName})";
         InspAiMetaText.Text = LocalizationService.T("InspAiMetaFmt", sigText, ai.HabitAnomalyScore * 100f);
 
+        double modelKb = (_coordinator.AiService.ModelSizeBytes > 0 ? _coordinator.AiService.ModelSizeBytes : AiModelManager.ExpectedSizeBytes) / 1024.0;
+        string footprintKey = _coordinator.AiService.ActiveBackendCode switch
+        {
+            "DirectML-GPU" => "InspAiFootprintGpu",
+            "DirectML-NPU" => "InspAiFootprintNpu",
+            _ => "InspAiFootprintCpu"
+        };
+        InspAiModelFootprintText.Text = LocalizationService.T(footprintKey, AiModelManager.ModelDisplayName, modelKb);
+
         InspAiBarsPanel.Children.Clear();
         for (int c = 0; c < 5 && c < ai.Probabilities.Length; c++)
         {
@@ -1317,7 +1372,7 @@ public partial class MainWindow : Window
             CfgSmartFilterCheck.IsChecked = cfg.EnableSmartFilter;
             CfgRoutineCheck.IsChecked = cfg.RecordRoutineWarningsOnly;
             CfgOnlySsdCheck.IsChecked = cfg.OnlyMonitorSsd;
-            CfgEnableAiCheck.IsChecked = cfg.EnableLocalAi;
+            CfgEnableAiCheck.IsChecked = cfg.EnableLocalAi && _coordinator.AiService.IsModelDownloaded;
             CfgAiDeviceComboBox.SelectedIndex = cfg.AiDevicePreference switch
             {
                 AiExecutionDevice.GpuPreferred => 1,
@@ -1325,7 +1380,7 @@ public partial class MainWindow : Window
                 AiExecutionDevice.CpuOnly => 3,
                 _ => 0
             };
-            CfgAiDeviceComboBox.IsEnabled = cfg.EnableLocalAi;
+            CfgAiDeviceComboBox.IsEnabled = true;
             CfgNotifyCheck.IsChecked = cfg.EnableNotifications;
             CfgTrayCloseCheck.IsChecked = cfg.MinimizeToTrayOnClose;
             CfgStartMinCheck.IsChecked = cfg.StartMinimized;
@@ -1387,7 +1442,7 @@ public partial class MainWindow : Window
 
     private async void AiSetting_Changed(object sender, RoutedEventArgs e)
     {
-        if (_isLoadingSettings || CfgEnableAiCheck == null || CfgAiDeviceComboBox == null) return;
+        if (_isLoadingSettings || _isConfiguringAi || CfgEnableAiCheck == null || CfgAiDeviceComboBox == null) return;
 
         bool enabled = CfgEnableAiCheck.IsChecked == true;
         var pref = CfgAiDeviceComboBox.SelectedIndex switch
@@ -1398,26 +1453,83 @@ public partial class MainWindow : Window
             _ => AiExecutionDevice.Auto
         };
 
-        CfgAiDeviceComboBox.IsEnabled = enabled;
-        _coordinator.Config.EnableLocalAi = enabled;
-        _coordinator.Config.AiDevicePreference = pref;
-
-        if (enabled)
+        // If user only changed device selector while AI is OFF, just preview performance & save preference without downloading!
+        if (!enabled && sender == CfgAiDeviceComboBox)
         {
-            AiActiveBackendText.Text = LocalizationService.T("AiActiveLoading");
-            AiActiveBackendText.Foreground = BrushDotWarn;
+            _coordinator.Config.AiDevicePreference = pref;
+            _coordinator.UpdateConfig(_coordinator.Config);
+            RefreshAiStatusUi();
+            return;
         }
 
-        await Task.Run(() => _coordinator.UpdateConfig(_coordinator.Config));
+        _isConfiguringAi = true;
+        CfgEnableAiCheck.IsEnabled = false;
+        CfgAiDeviceComboBox.IsEnabled = false;
+        BtnDeleteAiModel.IsEnabled = false;
 
+        try
+        {
+            if (enabled)
+            {
+                bool needsDownload = !_coordinator.AiService.IsModelDownloaded;
+                AiActiveBackendText.Text = needsDownload
+                    ? LocalizationService.T("AiStatusDownloading", AiModelManager.ModelFileName, 0)
+                    : LocalizationService.T("AiActiveLoading");
+                AiActiveBackendText.Foreground = BrushDotWarn;
+            }
+
+            var progress = new Progress<int>(pct =>
+            {
+                string msg = LocalizationService.T("AiStatusDownloading", AiModelManager.ModelFileName, pct);
+                AiActiveBackendText.Text = msg;
+                AiActiveBackendText.Foreground = BrushDotWarn;
+                SetFooterStatus(msg);
+            });
+
+            var (ok, err) = await _coordinator.ConfigureAiWithDownloadAsync(enabled, pref, progress);
+            if (enabled && !ok)
+            {
+                _isLoadingSettings = true;
+                CfgEnableAiCheck.IsChecked = false;
+                _isLoadingSettings = false;
+
+                string failMsg = LocalizationService.T("AiStatusDownloadFailed", err ?? "Unknown error");
+                AiActiveBackendText.Text = failMsg;
+                AiActiveBackendText.Foreground = BrushDotCrit;
+                SetFooterStatus(failMsg);
+                return;
+            }
+
+            _lastInspectorAiSig = null;
+            _lastInspectorDiagSig = null;
+            string statusLabel = enabled ? _coordinator.AiService.ActiveBackendDescription : LocalizationService.T("RailAiOff");
+            SetFooterStatus(LocalizationService.T("StatusAiSwitched", statusLabel));
+        }
+        finally
+        {
+            _isConfiguringAi = false;
+            CfgEnableAiCheck.IsEnabled = true;
+            CfgAiDeviceComboBox.IsEnabled = true;
+            BtnDeleteAiModel.IsEnabled = true;
+            RefreshAiStatusUi();
+            if (_latestSnapshot != null && _currentSectionIndex == 0)
+                UpdateSelectedInspector(_latestSnapshot);
+        }
+    }
+
+    private void DeleteAiModel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isConfiguringAi) return;
+        _coordinator.DeleteLocalAiModel();
+        _isLoadingSettings = true;
+        CfgEnableAiCheck.IsChecked = false;
+        _isLoadingSettings = false;
         _lastInspectorAiSig = null;
         _lastInspectorDiagSig = null;
         RefreshAiStatusUi();
         if (_latestSnapshot != null && _currentSectionIndex == 0)
             UpdateSelectedInspector(_latestSnapshot);
-
-        string statusLabel = enabled ? _coordinator.AiService.ActiveBackendDescription : LocalizationService.T("RailAiOff");
-        SetFooterStatus(LocalizationService.T("StatusAiSwitched", statusLabel));
+        SetFooterStatus(LocalizationService.T("StatusAiModelDeleted"));
     }
 
     private void BgControl_Changed(object sender, RoutedEventArgs e)
@@ -1693,7 +1805,7 @@ public partial class MainWindow : Window
         cfg.EnableSmartFilter = CfgSmartFilterCheck.IsChecked == true;
         cfg.RecordRoutineWarningsOnly = CfgRoutineCheck.IsChecked == true;
         cfg.OnlyMonitorSsd = CfgOnlySsdCheck.IsChecked == true;
-        cfg.EnableLocalAi = CfgEnableAiCheck.IsChecked == true;
+        cfg.EnableLocalAi = CfgEnableAiCheck.IsChecked == true && _coordinator.AiService.IsModelDownloaded;
         cfg.AiDevicePreference = CfgAiDeviceComboBox.SelectedIndex switch
         {
             1 => AiExecutionDevice.GpuPreferred,

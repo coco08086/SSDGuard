@@ -26,7 +26,6 @@ public sealed record HardwareAcceleratorInfo(
 /// </summary>
 public sealed class LocalAiInferenceService : IDisposable
 {
-    private const string ModelFileName = "ssdguard_classifier.onnx";
     private const int DXGI_ERROR_NOT_FOUND = unchecked((int)0x887A0002);
     private const uint DXGI_ADAPTER_FLAG_SOFTWARE = 2;
 
@@ -61,33 +60,56 @@ public sealed class LocalAiInferenceService : IDisposable
     private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
 
     private readonly object _sessionLock = new();
+    private readonly bool _usesCustomPath;
     private InferenceSession? _session;
+    private double _totalInferenceMs;
     private bool _disposed;
 
     public IReadOnlyList<HardwareAcceleratorInfo> DetectedAccelerators { get; }
     public bool IsEnabled { get; private set; }
     public bool IsLoaded { get; private set; }
+    public bool NeedsModelDownload { get; private set; }
     public AiExecutionDevice ConfiguredPreference { get; private set; } = AiExecutionDevice.Auto;
-    public string ActiveBackendCode { get; private set; } = "Disabled"; // Disabled, DirectML-GPU, DirectML-NPU, CPU
+    public string ActiveBackendCode { get; private set; } = "Disabled"; // Disabled, DirectML-GPU, DirectML-NPU, CPU, NotDownloaded
     public string ActiveDeviceName { get; private set; } = string.Empty;
     public string ActiveBackendDescription { get; private set; } = "Disabled";
     public string LastError { get; private set; } = string.Empty;
     public double LastInferenceMs { get; private set; }
+    public double AverageInferenceMs => TotalInferenceCount > 0 ? Math.Round(_totalInferenceMs / TotalInferenceCount, 3) : 0;
+    public long TotalInferenceCount { get; private set; }
     public long ModelSizeBytes { get; private set; }
     public string ModelPath { get; }
+    public bool IsModelDownloaded => _usesCustomPath ? File.Exists(ModelPath) : AiModelManager.IsModelDownloaded(ModelPath);
 
     public LocalAiInferenceService(string? customModelPath = null)
     {
-        ModelPath = !string.IsNullOrWhiteSpace(customModelPath)
-            ? customModelPath
-            : ResolveModelPath();
+        _usesCustomPath = !string.IsNullOrWhiteSpace(customModelPath);
+        ModelPath = _usesCustomPath
+            ? customModelPath!
+            : AiModelManager.GetLocalModelPath();
 
         if (File.Exists(ModelPath))
         {
             try { ModelSizeBytes = new FileInfo(ModelPath).Length; } catch { }
         }
+        else
+        {
+            ModelSizeBytes = AiModelManager.ExpectedSizeBytes;
+        }
 
         DetectedAccelerators = DetectHardwareAccelerators();
+    }
+
+    /// <summary>
+    /// Predicts which execution tier ("DirectML-GPU", "DirectML-NPU", or "CPU") will be used
+    /// for a given preference so Settings can preview accurate performance cost before downloading.
+    /// </summary>
+    public string PredictBackendTier(AiExecutionDevice preference)
+    {
+        if (IsLoaded) return ActiveBackendCode;
+        var cands = BuildDirectMlCandidates(preference);
+        if (cands.Count == 0) return "CPU";
+        return cands[0].IsNpu ? "DirectML-NPU" : "DirectML-GPU";
     }
 
     public string GetHardwareSummary()
@@ -118,6 +140,7 @@ public sealed class LocalAiInferenceService : IDisposable
                 DisposeSessionLocked();
                 IsEnabled = false;
                 IsLoaded = false;
+                NeedsModelDownload = false;
                 ConfiguredPreference = preference;
                 ActiveBackendCode = "Disabled";
                 ActiveDeviceName = string.Empty;
@@ -138,11 +161,16 @@ public sealed class LocalAiInferenceService : IDisposable
             if (!File.Exists(ModelPath))
             {
                 IsLoaded = false;
-                ActiveBackendCode = "Error";
-                ActiveBackendDescription = "Model file missing";
-                LastError = $"ONNX model not found at {ModelPath}";
+                NeedsModelDownload = true;
+                ActiveBackendCode = "NotDownloaded";
+                ActiveDeviceName = string.Empty;
+                ActiveBackendDescription = "Not downloaded";
+                LastError = $"ONNX model not downloaded at {ModelPath}";
                 return false;
             }
+
+            NeedsModelDownload = false;
+            try { ModelSizeBytes = new FileInfo(ModelPath).Length; } catch { }
 
             // Build ordered DirectML candidate list based on user preference
             var candidates = BuildDirectMlCandidates(preference);
@@ -264,6 +292,8 @@ public sealed class LocalAiInferenceService : IDisposable
                 }
 
                 LastInferenceMs = Math.Round(sw.Elapsed.TotalMilliseconds, 3);
+                _totalInferenceMs += sw.Elapsed.TotalMilliseconds;
+                TotalInferenceCount++;
 
                 return new AiAssessment
                 {
@@ -319,18 +349,6 @@ public sealed class LocalAiInferenceService : IDisposable
         }
 
         return ordered;
-    }
-
-    private static string ResolveModelPath()
-    {
-        string baseDir = AppContext.BaseDirectory;
-        string p1 = Path.Combine(baseDir, "Assets", ModelFileName);
-        if (File.Exists(p1)) return p1;
-
-        string p2 = Path.Combine(baseDir, ModelFileName);
-        if (File.Exists(p2)) return p2;
-
-        return p1;
     }
 
     private static List<HardwareAcceleratorInfo> DetectHardwareAccelerators()

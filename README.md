@@ -19,10 +19,11 @@
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
   - Fresh writes only. Hourly and daily repeats need another threshold's worth of data after the previous alert. One continuous trickle generates one event unless risk increases. Cooldown, early escalation on doubled volume, whitelist and 1-hour snooze are supported.
-- **Built-in Local AI Write-Behavior Classifier (ONNX Runtime DirectML) / 內建本地 AI 行為分類引擎（免外部外掛、可一鍵開關）**
-  - Runs an ultra-compact built-in ONNX neural behavior classifier (`~16 KB` model, zero Ollama/cloud dependency) paired with offline Authenticode signature verification (`WinVerifyTrust`) and an online Welford personal habit baseline.
-  - Classifies active writers into 5 categories: **Normal Install/Update**, **Game Required Write** (e.g., Steam, Apex Legends, VRChat, Shader Cache), **Normal System/Cache**, **Abnormal SSD Wear**, and **Suspicious/Malicious** (proactive Critical alert on unsigned mass personal-document overwrites or Temp payload drops).
-  - Supports **Master ON/OFF Toggle** and live **Hardware Acceleration Priority** in Settings: `Auto (GPU → NPU → CPU)`, `GPU Preferred (DirectML)`, `NPU Preferred (DirectML → GPU → CPU)`, or `CPU Only` (zero GPU usage while gaming).
+- **On-Demand Local AI Write-Behavior Classifier (ONNX Runtime DirectML) / 按需下載本地 AI 行為分類引擎（開關打開才下載）**
+  - Disabled by default (`0% CPU / 0% GPU / 0 MB VRAM`). Only when you toggle Local AI **ON** in Settings does SSDGuard automatically download the compact **SSDGuard-BehaviorNet v1** (`ONNX MLP 24→64→32→5, FP32 · 15.5 KB`, SHA-256 verified) from GitHub Releases — no Ollama or cloud service required.
+  - Clearly shows the active model name, architecture, hardware backend, and estimated/measured performance footprint (`GPU < 0.1% / ~15–35 MB VRAM` or `CPU < 0.1% / 0% GPU / ~10–18 MB RAM`), plus one-click local model cache deletion.
+  - Paired with offline Authenticode signature verification (`WinVerifyTrust`) and an online Welford personal habit baseline to classify active writers into 5 categories: **Normal Install/Update**, **Game Required Write** (Steam, Apex Legends, VRChat, Shader Cache), **Normal System/Cache**, **Abnormal SSD Wear**, and **Suspicious/Malicious**.
+  - Live **Hardware Acceleration Priority** selector: `Auto (GPU → NPU → CPU)`, `GPU Preferred (DirectML)`, `NPU Preferred (DirectML → GPU → CPU)`, or `CPU Only` (zero GPU usage while gaming).
 - **Smart Write-Intent Classifier & Noise Filter / 智慧寫入意圖判斷與降噪**
   - Classifies every written file path with a semantic purpose tag & explanation (Log/Telemetry, Crash Dump, Local DB/WAL, Replay Buffer, Memory Swap, Shader Cache, Installer/Update, User Download, OS Cache Flush).
   - Automatically suppresses false-positive alerts from routine installers (`setup`/`updater`), user downloads, and normal Windows Cache Manager flushes while prioritizing real SSD killers.

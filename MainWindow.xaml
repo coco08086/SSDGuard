@@ -89,7 +89,7 @@
                             <TextBlock Text="△" FontSize="15" Foreground="{StaticResource AccentMint}" Margin="0,0,7,0"/>
                             <TextBlock Text="SSDGUARD" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextCream}"/>
                         </StackPanel>
-                        <TextBlock Text="DISK WRITE SENTINEL · v1.6.0" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
+                        <TextBlock Text="DISK WRITE SENTINEL · v1.6.1" FontSize="9.5" Foreground="{StaticResource TextDim}" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Vertical Section Navigation -->
@@ -378,7 +378,8 @@
                                                     <TextBlock x:Name="InspAiClassText" Grid.Column="0" Text="" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextCream}" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock x:Name="InspAiConfText" Grid.Column="1" Text="" FontSize="12.5" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AccentGlow}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                                 </Grid>
-                                                <TextBlock x:Name="InspAiMetaText" Text="" FontSize="10.8" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,7"/>
+                                                <TextBlock x:Name="InspAiMetaText" Text="" FontSize="10.8" FontFamily="Consolas" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                <TextBlock x:Name="InspAiModelFootprintText" Text="" FontSize="10.2" Foreground="{StaticResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,7"/>
                                                 <StackPanel x:Name="InspAiBarsPanel"/>
                                             </StackPanel>
                                         </Border>
@@ -704,8 +705,13 @@
 
                                     <Border Background="{StaticResource BgSurfaceSubtle}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="11,9" Margin="0,0,0,16">
                                         <StackPanel>
-                                            <TextBlock x:Name="AiActiveBackendText" Text="" FontSize="11.5" FontFamily="Consolas" Foreground="{StaticResource AccentGlow}" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                                            <TextBlock x:Name="AiDetectedHwText" Text="" FontSize="11" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="AiModelSpecText" Text="" FontSize="11.4" Foreground="{StaticResource TextCream}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="AiPerfEstimateText" Text="" FontSize="11.2" Foreground="{StaticResource AccentMint}" TextWrapping="Wrap" LineHeight="17.5" Margin="0,0,0,5"/>
+                                            <TextBlock x:Name="AiActiveBackendText" Text="" FontSize="11.3" FontFamily="Consolas" Foreground="{StaticResource AccentGlow}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="AiDetectedHwText" Text="" FontSize="10.8" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap"/>
+                                            <WrapPanel Margin="0,8,0,0">
+                                                <Button x:Name="BtnDeleteAiModel" Content="" Style="{StaticResource HudButton}" Visibility="Collapsed" Click="DeleteAiModel_Click"/>
+                                            </WrapPanel>
                                         </StackPanel>
                                     </Border>
 
@@ -833,7 +839,7 @@
                             <Border Grid.Row="0" Background="{StaticResource BgSurface}" BorderBrush="{StaticResource BorderHairline}" BorderThickness="1" CornerRadius="2" Padding="18">
                                 <StackPanel>
                                     <TextBlock x:Name="SecUpdatesText" Text="UPDATES" FontSize="10.5" Foreground="{StaticResource AccentMint}" Margin="0,0,0,8"/>
-                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.6.0" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="UpdateCurrentVerText" Text="v1.6.1" FontSize="13" FontFamily="Consolas" Foreground="{StaticResource TextCream}" Margin="0,0,0,4"/>
                                     <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="{StaticResource TextSlate}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                                     <CheckBox x:Name="CfgCheckUpdateStartupCheck" Content="" Margin="0,0,0,12"/>
                                     <WrapPanel>

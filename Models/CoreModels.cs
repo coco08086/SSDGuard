@@ -72,7 +72,7 @@ public class AppConfig
     public bool EnableSmartFilter { get; set; } = true;
     public bool RecordRoutineWarningsOnly { get; set; } = true;
     public bool OnlyMonitorSsd { get; set; } = false;
-    public bool EnableLocalAi { get; set; } = true;
+    public bool EnableLocalAi { get; set; } = false;
     public AiExecutionDevice AiDevicePreference { get; set; } = AiExecutionDevice.Auto;
     public int AlertCooldownMinutes { get; set; } = 15;
     public bool EnableNotifications { get; set; } = true;

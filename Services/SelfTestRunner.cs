@@ -1032,7 +1032,40 @@ public static class SelfTestRunner
     {
         const long MB = 1024 * 1024;
 
-        using var ai = new LocalAiInferenceService();
+        // Locate local or dev-tree model without requiring bundling inside publish/installer
+        string? testModelPath = null;
+        string[] probePaths =
+        [
+            AiModelManager.GetLocalModelPath(),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Assets", AiModelManager.ModelFileName)),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Assets", AiModelManager.ModelFileName)),
+            Path.Combine(AppContext.BaseDirectory, "Assets", AiModelManager.ModelFileName)
+        ];
+        foreach (string p in probePaths)
+        {
+            if (File.Exists(p))
+            {
+                testModelPath = p;
+                break;
+            }
+        }
+
+        // AI-00: On-demand model lifecycle (default OFF, missing-model guard, SHA-256 check, tier preview)
+        bool defaultOff = !new AppConfig().EnableLocalAi;
+        string missingPath = Path.Combine(Path.GetTempPath(), $"ssdguard_missing_{Guid.NewGuid():N}.onnx");
+        using var missingAi = new LocalAiInferenceService(missingPath);
+        bool missingGuardOk = !missingAi.Configure(true, AiExecutionDevice.Auto) &&
+                              !missingAi.IsLoaded &&
+                              missingAi.NeedsModelDownload &&
+                              missingAi.ActiveBackendCode == "NotDownloaded";
+        bool shaOk = testModelPath != null &&
+                     AiModelManager.VerifyFileSha256(testModelPath) &&
+                     !AiModelManager.VerifyBytesSha256(new byte[] { 1, 2, 3, 4 });
+        bool tierOk = missingAi.PredictBackendTier(AiExecutionDevice.CpuOnly) == "CPU";
+        results.Add(("AI-00", defaultOff && missingGuardOk && shaOk && tierOk,
+            $"defaultOff={defaultOff}, missingGuard={missingGuardOk}, sha256={shaOk}, cpuTier={tierOk}, probe={testModelPath ?? "NONE"}"));
+
+        using var ai = new LocalAiInferenceService(testModelPath);
 
         // AI-01: Model load (Auto -> DirectML GPU/NPU or CPU), live switch to CpuOnly, live disable & reload
         bool autoOk = ai.Configure(true, AiExecutionDevice.Auto) && ai.IsLoaded;

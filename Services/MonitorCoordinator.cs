@@ -96,7 +96,15 @@ public sealed class MonitorCoordinator : IDisposable
 
         bool aiEnabled = Config.EnableLocalAi;
         var aiPref = Config.AiDevicePreference;
-        _ = Task.Run(() => AiService.Configure(aiEnabled, aiPref));
+        if (aiEnabled && AiService.IsModelDownloaded)
+        {
+            _ = Task.Run(() => AiService.Configure(true, aiPref));
+        }
+        else if (aiEnabled)
+        {
+            // Model was not downloaded yet (or deleted); keep AI safely unloaded until user triggers download
+            AiService.Configure(false, aiPref);
+        }
 
         bool isAdmin = Win32ProcessApi.IsRunningAsAdministrator();
         if (isAdmin)
@@ -658,8 +666,70 @@ public sealed class MonitorCoordinator : IDisposable
 
         if (aiChanged)
         {
-            AiService.Configure(newConfig.EnableLocalAi, newConfig.AiDevicePreference);
+            if (newConfig.EnableLocalAi && !AiService.IsModelDownloaded)
+                AiService.Configure(false, newConfig.AiDevicePreference);
+            else
+                AiService.Configure(newConfig.EnableLocalAi, newConfig.AiDevicePreference);
         }
+    }
+
+    public async Task<(bool Success, string? ErrorMessage)> ConfigureAiWithDownloadAsync(
+        bool enabled,
+        AiExecutionDevice preference,
+        IProgress<int>? downloadProgress = null)
+    {
+        if (!enabled)
+        {
+            lock (_stateLock)
+            {
+                Config.EnableLocalAi = false;
+                Config.AiDevicePreference = preference;
+                foreach (var t in _trackers.Values)
+                    t.LastAiAssessment = null;
+            }
+            _storage.SaveConfig(Config);
+            AiService.Configure(false, preference);
+            return (true, null);
+        }
+
+        if (!AiService.IsModelDownloaded)
+        {
+            var dl = await AiModelManager.EnsureModelDownloadedAsync(downloadProgress);
+            if (!dl.Success)
+            {
+                lock (_stateLock)
+                {
+                    Config.EnableLocalAi = false;
+                    Config.AiDevicePreference = preference;
+                }
+                _storage.SaveConfig(Config);
+                AiService.Configure(false, preference);
+                return (false, dl.ErrorMessage);
+            }
+        }
+
+        lock (_stateLock)
+        {
+            Config.EnableLocalAi = true;
+            Config.AiDevicePreference = preference;
+        }
+        _storage.SaveConfig(Config);
+
+        bool loaded = await Task.Run(() => AiService.Configure(true, preference));
+        return (loaded, loaded ? null : AiService.LastError);
+    }
+
+    public bool DeleteLocalAiModel()
+    {
+        lock (_stateLock)
+        {
+            Config.EnableLocalAi = false;
+            foreach (var t in _trackers.Values)
+                t.LastAiAssessment = null;
+        }
+        AiService.Configure(false, Config.AiDevicePreference);
+        _storage.SaveConfig(Config);
+        return AiModelManager.DeleteLocalModel();
     }
 
     public AiAssessment? EvaluateProcessAiOnDemand(ProcessSnapshotView proc)

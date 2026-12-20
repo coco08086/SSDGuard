@@ -370,7 +370,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "未簽章",
             ["AiSig_Unknown"] = "無法判定",
             ["ReasonAiMalicious"] = "本地 AI 偵測到高度疑似惡意寫入行為（信心度 {0:0}%，近 1 分寫入 {1:0.0} MB）",
-            ["StatusAiSwitched"] = "本地 AI 引擎已切換：{0}"
+            ["StatusAiSwitched"] = "本地 AI 引擎已切換：{0}",
+            ["AiModelSpecFmt"] = "使用模型：{0} · {1}（僅 {2:0.1} KB，結合 Welford 個人習慣模型＋離線簽章驗證）",
+            ["AiPerfGpu"] = "預估效能消耗：GPU < 0.1%（單次 ~0.2 ms，僅活躍寫入時觸發，不影響遊戲 FPS）｜VRAM ~15–35 MB｜RAM ~20–35 MB｜SSD 寫入 0 B/s",
+            ["AiPerfNpu"] = "預估效能消耗：NPU < 0.5%（單次 ~0.5 ms，零獨立顯卡佔用）｜RAM ~20–30 MB｜SSD 寫入 0 B/s",
+            ["AiPerfCpu"] = "預估效能消耗：CPU < 0.1%（單執行緒，單次 ~0.05 ms，0% GPU / 0 MB VRAM）｜RAM ~10–18 MB｜SSD 寫入 0 B/s",
+            ["AiPerfIdleSuffix"] = "（目前為關閉狀態：實際耗用 0% CPU · 0% GPU · 0 MB VRAM）",
+            ["AiPerfLiveSuffix"] = "｜實測平均 {0:0.00} ms（已分析 {1} 次）",
+            ["AiStatusNotDownloaded"] = "模型狀態：尚未下載（開啟上方開關後才自動下載 {0:0.1} KB 模型，SHA-256 校驗）",
+            ["AiStatusDownloading"] = "正在下載本地 AI 模型 {0}... {1}%（SHA-256 驗證中）",
+            ["AiStatusDownloadFailed"] = "模型下載失敗：{0}（已維持關閉）",
+            ["BtnDeleteAiModel"] = "刪除已下載模型",
+            ["StatusAiModelDeleted"] = "已停用本地 AI 並移除本機模型快取。",
+            ["InspAiFootprintGpu"] = "模型：{0} ({1:0.1} KB) · 預估耗能 <0.1% GPU / ~25 MB VRAM",
+            ["InspAiFootprintNpu"] = "模型：{0} ({1:0.1} KB) · 預估耗能 <0.5% NPU / 0% GPU",
+            ["InspAiFootprintCpu"] = "模型：{0} ({1:0.1} KB) · 預估耗能 <0.1% CPU / 0% GPU / ~15 MB RAM"
         },
 
         ["zh-CN"] = new()
@@ -667,7 +681,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "未签名",
             ["AiSig_Unknown"] = "无法判定",
             ["ReasonAiMalicious"] = "本地 AI 检测到高度疑似恶意写入行为（置信度 {0:0}%，近 1 分写入 {1:0.0} MB）",
-            ["StatusAiSwitched"] = "本地 AI 引擎已切换：{0}"
+            ["StatusAiSwitched"] = "本地 AI 引擎已切换：{0}",
+            ["AiModelSpecFmt"] = "使用模型：{0} · {1}（仅 {2:0.1} KB，结合 Welford 个人习惯模型 + 离线签名验证）",
+            ["AiPerfGpu"] = "预估性能消耗：GPU < 0.1%（单次 ~0.2 ms，仅活跃写入触发，不影响游戏帧率）｜显存 ~15–35 MB｜内存 ~20–35 MB｜SSD 写入 0 B/s",
+            ["AiPerfNpu"] = "预估性能消耗：NPU < 0.5%（单次 ~0.5 ms，零独立显卡占用）｜内存 ~20–30 MB｜SSD 写入 0 B/s",
+            ["AiPerfCpu"] = "预估性能消耗：CPU < 0.1%（单线程，单次 ~0.05 ms，0% GPU / 0 MB 显存）｜内存 ~10–18 MB｜SSD 写入 0 B/s",
+            ["AiPerfIdleSuffix"] = "（当前为关闭状态：实际占用 0% CPU · 0% GPU · 0 MB 显存）",
+            ["AiPerfLiveSuffix"] = "｜实测平均 {0:0.00} ms（已分析 {1} 次）",
+            ["AiStatusNotDownloaded"] = "模型状态：尚未下载（打开上方开关后才自动下载 {0:0.1} KB 模型，SHA-256 校验）",
+            ["AiStatusDownloading"] = "正在下载本地 AI 模型 {0}... {1}%（SHA-256 校验中）",
+            ["AiStatusDownloadFailed"] = "模型下载失败：{0}（已保持关闭）",
+            ["BtnDeleteAiModel"] = "删除已下载模型",
+            ["StatusAiModelDeleted"] = "已停用本地 AI 并删除本地模型缓存。",
+            ["InspAiFootprintGpu"] = "模型：{0} ({1:0.1} KB) · 预估占用 <0.1% GPU / ~25 MB 显存",
+            ["InspAiFootprintNpu"] = "模型：{0} ({1:0.1} KB) · 预估占用 <0.5% NPU / 0% GPU",
+            ["InspAiFootprintCpu"] = "模型：{0} ({1:0.1} KB) · 预估占用 <0.1% CPU / 0% GPU / ~15 MB 内存"
         },
 
         ["en"] = new()
@@ -964,7 +992,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "Unsigned",
             ["AiSig_Unknown"] = "Unknown",
             ["ReasonAiMalicious"] = "Local AI flagged suspicious/malicious write behavior ({0:0}% confidence, {1:0.0} MB/min)",
-            ["StatusAiSwitched"] = "Local AI backend updated: {0}"
+            ["StatusAiSwitched"] = "Local AI backend updated: {0}",
+            ["AiModelSpecFmt"] = "Model: {0} · {1} ({2:0.1} KB + Welford Habit Baseline & Offline Signature Check)",
+            ["AiPerfGpu"] = "Est. Footprint: GPU < 0.1% (~0.2 ms/eval, active writers only, zero gaming FPS impact) | VRAM ~15–35 MB | RAM ~20–35 MB | SSD Write 0 B/s",
+            ["AiPerfNpu"] = "Est. Footprint: NPU < 0.5% (~0.5 ms/eval, 0% discrete GPU) | RAM ~20–30 MB | SSD Write 0 B/s",
+            ["AiPerfCpu"] = "Est. Footprint: CPU < 0.1% (1 thread, ~0.05 ms/eval, 0% GPU / 0 MB VRAM) | RAM ~10–18 MB | SSD Write 0 B/s",
+            ["AiPerfIdleSuffix"] = "(Currently OFF: actual usage 0% CPU · 0% GPU · 0 MB VRAM)",
+            ["AiPerfLiveSuffix"] = " | Measured avg {0:0.00} ms ({1} evals)",
+            ["AiStatusNotDownloaded"] = "Model Status: Not downloaded (auto-downloads {0:0.1} KB with SHA-256 check only when enabled)",
+            ["AiStatusDownloading"] = "Downloading local AI model {0}... {1}% (verifying SHA-256)",
+            ["AiStatusDownloadFailed"] = "Model download failed: {0} (kept disabled)",
+            ["BtnDeleteAiModel"] = "Delete Local Model",
+            ["StatusAiModelDeleted"] = "Disabled Local AI and deleted cached model.",
+            ["InspAiFootprintGpu"] = "Model: {0} ({1:0.1} KB) · Est. <0.1% GPU / ~25 MB VRAM",
+            ["InspAiFootprintNpu"] = "Model: {0} ({1:0.1} KB) · Est. <0.5% NPU / 0% GPU",
+            ["InspAiFootprintCpu"] = "Model: {0} ({1:0.1} KB) · Est. <0.1% CPU / 0% GPU / ~15 MB RAM"
         },
 
         ["ja"] = new()
@@ -1261,7 +1303,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "未署名",
             ["AiSig_Unknown"] = "不明",
             ["ReasonAiMalicious"] = "ローカル AI が悪意ある書き込み挙動を検出（信頼度 {0:0}%、直近1分 {1:0.0} MB）",
-            ["StatusAiSwitched"] = "ローカル AI エンジンを切替ました：{0}"
+            ["StatusAiSwitched"] = "ローカル AI エンジンを切替ました：{0}",
+            ["AiModelSpecFmt"] = "使用モデル：{0} · {1}（{2:0.1} KB＋Welford 習慣モデル＋オフライン署名検証）",
+            ["AiPerfGpu"] = "推定負荷：GPU < 0.1%（1回 ~0.2 ms、書込時のみ動作・ゲーム影響ゼロ）｜VRAM ~15–35 MB｜RAM ~20–35 MB｜SSD書込 0 B/s",
+            ["AiPerfNpu"] = "推定負荷：NPU < 0.5%（1回 ~0.5 ms、GPU 使用ゼロ）｜RAM ~20–30 MB｜SSD書込 0 B/s",
+            ["AiPerfCpu"] = "推定負荷：CPU < 0.1%（1スレッド、~0.05 ms、GPU/VRAM 0）｜RAM ~10–18 MB｜SSD書込 0 B/s",
+            ["AiPerfIdleSuffix"] = "（現在オフ：実負荷 0% CPU · 0% GPU · 0 MB VRAM）",
+            ["AiPerfLiveSuffix"] = "｜実測平均 {0:0.00} ms（{1} 回判定）",
+            ["AiStatusNotDownloaded"] = "モデル状態：未ダウンロード（上のスイッチをオンにすると {0:0.1} KB モデルを自動取得・SHA-256 検証）",
+            ["AiStatusDownloading"] = "ローカル AI モデル {0} をダウンロード中... {1}%",
+            ["AiStatusDownloadFailed"] = "モデル取得に失敗：{0}（オフのまま維持）",
+            ["BtnDeleteAiModel"] = "ダウンロード済みモデルを削除",
+            ["StatusAiModelDeleted"] = "ローカル AI を無効化しモデルキャッシュを削除しました。",
+            ["InspAiFootprintGpu"] = "モデル：{0} ({1:0.1} KB) · 推定 <0.1% GPU / ~25 MB VRAM",
+            ["InspAiFootprintNpu"] = "モデル：{0} ({1:0.1} KB) · 推定 <0.5% NPU / 0% GPU",
+            ["InspAiFootprintCpu"] = "モデル：{0} ({1:0.1} KB) · 推定 <0.1% CPU / 0% GPU / ~15 MB RAM"
         },
 
         ["ko"] = new()
@@ -1558,7 +1614,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "미서명",
             ["AiSig_Unknown"] = "알 수 없음",
             ["ReasonAiMalicious"] = "로컬 AI가 악성 의심 쓰기 패턴을 감지했습니다 (신뢰도 {0:0}%, 1분 {1:0.0} MB)",
-            ["StatusAiSwitched"] = "로컬 AI 엔진이 변경되었습니다: {0}"
+            ["StatusAiSwitched"] = "로컬 AI 엔진이 변경되었습니다: {0}",
+            ["AiModelSpecFmt"] = "사용 모델: {0} · {1} ({2:0.1} KB + Welford 습관 모델 + 오프라인 서명 검증)",
+            ["AiPerfGpu"] = "예상 성능 점유: GPU < 0.1% (1회 ~0.2 ms, 활성 쓰기 시만 동작, 게임 영향 없음) | VRAM ~15–35 MB | RAM ~20–35 MB | SSD 쓰기 0 B/s",
+            ["AiPerfNpu"] = "예상 성능 점유: NPU < 0.5% (1회 ~0.5 ms, 외장 GPU 점유 0%) | RAM ~20–30 MB | SSD 쓰기 0 B/s",
+            ["AiPerfCpu"] = "예상 성능 점유: CPU < 0.1% (단일 스레드 ~0.05 ms, GPU/VRAM 0%) | RAM ~10–18 MB | SSD 쓰기 0 B/s",
+            ["AiPerfIdleSuffix"] = "(현재 꺼짐: 실제 점유 0% CPU · 0% GPU · 0 MB VRAM)",
+            ["AiPerfLiveSuffix"] = " | 실측 평균 {0:0.00} ms ({1}회 분석)",
+            ["AiStatusNotDownloaded"] = "모델 상태: 미다운로드 (위 스위치를 켤 때만 {0:0.1} KB 모델 자동 다운로드, SHA-256 검증)",
+            ["AiStatusDownloading"] = "로컬 AI 모델 {0} 다운로드 중... {1}%",
+            ["AiStatusDownloadFailed"] = "모델 다운로드 실패: {0} (비활성화 유지)",
+            ["BtnDeleteAiModel"] = "다운로드된 모델 삭제",
+            ["StatusAiModelDeleted"] = "로컬 AI를 끄고 로컬 모델 캐시를 삭제했습니다.",
+            ["InspAiFootprintGpu"] = "모델: {0} ({1:0.1} KB) · 예상 <0.1% GPU / ~25 MB VRAM",
+            ["InspAiFootprintNpu"] = "모델: {0} ({1:0.1} KB) · 예상 <0.5% NPU / 0% GPU",
+            ["InspAiFootprintCpu"] = "모델: {0} ({1:0.1} KB) · 예상 <0.1% CPU / 0% GPU / ~15 MB RAM"
         },
 
         ["de"] = new()
@@ -1855,7 +1925,21 @@ public static class LocalizationService
             ["AiSig_Unsigned"] = "Unsigniert",
             ["AiSig_Unknown"] = "Unbekannt",
             ["ReasonAiMalicious"] = "Lokale KI meldet verdächtiges/bösartiges Schreibmuster ({0:0} %, {1:0.0} MB/Min)",
-            ["StatusAiSwitched"] = "Lokale KI-Engine aktualisiert: {0}"
+            ["StatusAiSwitched"] = "Lokale KI-Engine aktualisiert: {0}",
+            ["AiModelSpecFmt"] = "Modell: {0} · {1} ({2:0.1} KB + Welford-Gewohnheitsmodell & Offline-Signaturprüfung)",
+            ["AiPerfGpu"] = "Geschätzte Last: GPU < 0,1 % (~0,2 ms/Prüfung, nur bei aktivem Schreiben, 0 FPS-Verlust) | VRAM ~15–35 MB | RAM ~20–35 MB | SSD 0 B/s",
+            ["AiPerfNpu"] = "Geschätzte Last: NPU < 0,5 % (~0,5 ms/Prüfung, 0 % GPU) | RAM ~20–30 MB | SSD 0 B/s",
+            ["AiPerfCpu"] = "Geschätzte Last: CPU < 0,1 % (1 Thread, ~0,05 ms, 0 % GPU / 0 MB VRAM) | RAM ~10–18 MB | SSD 0 B/s",
+            ["AiPerfIdleSuffix"] = "(Derzeit AUS: tatsächliche Last 0 % CPU · 0 % GPU · 0 MB VRAM)",
+            ["AiPerfLiveSuffix"] = " | Gemessen Ø {0:0.00} ms ({1} Prüfungen)",
+            ["AiStatusNotDownloaded"] = "Modellstatus: Nicht heruntergeladen (lädt {0:0.1} KB erst beim Einschalten mit SHA-256-Prüfung)",
+            ["AiStatusDownloading"] = "Lade lokales KI-Modell {0}... {1} %",
+            ["AiStatusDownloadFailed"] = "Modell-Download fehlgeschlagen: {0} (deaktiviert belassen)",
+            ["BtnDeleteAiModel"] = "Lokales Modell löschen",
+            ["StatusAiModelDeleted"] = "Lokale KI deaktiviert und Modell-Cache entfernt.",
+            ["InspAiFootprintGpu"] = "Modell: {0} ({1:0.1} KB) · ca. <0,1 % GPU / ~25 MB VRAM",
+            ["InspAiFootprintNpu"] = "Modell: {0} ({1:0.1} KB) · ca. <0,5 % NPU / 0 % GPU",
+            ["InspAiFootprintCpu"] = "Modell: {0} ({1:0.1} KB) · ca. <0,1 % CPU / 0 % GPU / ~15 MB RAM"
         }
     };
 }

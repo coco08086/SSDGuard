@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>SSDGuard</AssemblyName>
     <RootNamespace>SSDGuard</RootNamespace>
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <Authors>SSDGuard</Authors>
     <Description>Windows SSD 異常寫入監視、即時通知與對策工具</Description>
     <ApplicationIcon>Assets\SSDGuard.ico</ApplicationIcon>
@@ -22,12 +22,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime.DirectML" Version="1.20.1" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Include="Assets\ssdguard_classifier.onnx">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
   </ItemGroup>
 
 </Project>
