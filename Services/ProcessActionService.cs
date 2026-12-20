@@ -81,45 +81,6 @@ public static class ProcessActionService
         }
     }
 
-    public static (bool Success, string Message) ToggleSuspend(int pid, string processName, bool currentlySuspended)
-    {
-        if (pid <= 4 || IsCriticalSystemProcess(processName))
-            return (false, $"「{processName}」屬於 Windows 關鍵系統程序，基於安全考量禁止暫停。");
-
-        return currentlySuspended
-            ? Win32ProcessApi.ResumeProcess(pid)
-            : Win32ProcessApi.SuspendProcess(pid);
-    }
-
-    public static (bool Success, string Message) LowerIoPriority(int pid, string processName)
-    {
-        if (pid <= 4 || IsCriticalSystemProcess(processName))
-            return (false, $"「{processName}」屬於 Windows 關鍵系統程序，不建議調整其 I/O 優先權。");
-
-        return Win32ProcessApi.SetProcessIoPriority(pid, veryLow: true);
-    }
-
-    public static (bool Success, string Message) TerminateProcess(int pid, string processName)
-    {
-        if (pid <= 4 || IsCriticalSystemProcess(processName))
-            return (false, $"「{processName}」屬於 Windows 關鍵系統程序，基於安全考量禁止直接終止。");
-
-        try
-        {
-            using var proc = Process.GetProcessById(pid);
-            proc.Kill(entireProcessTree: false);
-            return (true, $"已終止程序 {processName} (PID {pid})。");
-        }
-        catch (ArgumentException)
-        {
-            return (false, $"程序 {processName} (PID {pid}) 已不存在。");
-        }
-        catch (Exception ex)
-        {
-            return (false, $"終止程序失敗（可能需要系統管理員權限）：{ex.Message}");
-        }
-    }
-
     public static bool RelaunchAsAdministrator()
     {
         try

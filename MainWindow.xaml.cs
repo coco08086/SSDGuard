@@ -984,8 +984,13 @@ public partial class MainWindow : Window
         RenderInspector(proc);
     }
 
+    private ProcessSnapshotView? _displayedProcess;
+    private long _displayedCreationTime;
+
     private void RenderInspector(ProcessSnapshotView proc)
     {
+        _displayedProcess = proc;
+        _displayedCreationTime = proc.IsRunning ? Win32ProcessApi.CreationTime(proc.Pid) : 0;
         InspectorEmptyHint.Visibility = Visibility.Collapsed;
         InspectorContentPanel.Visibility = Visibility.Visible;
 
@@ -1660,9 +1665,10 @@ public partial class MainWindow : Window
 
     private void InspSuspend_Click(object sender, RoutedEventArgs e)
     {
-        var proc = GetSelectedProcess();
+        var proc = _displayedProcess;
+        long created = _displayedCreationTime;
         if (proc == null) return;
-        var res = ProcessActionService.ToggleSuspend(proc.Pid, proc.ProcessName, proc.IsSuspended);
+        var res = Win32ProcessApi.Apply(proc, created, proc.IsSuspended ? Win32ProcessApi.Operation.Resume : Win32ProcessApi.Operation.Suspend);
         if (res.Success)
             _coordinator.MarkSuspended(proc.ProcessKey, !proc.IsSuspended);
         SetFooterStatus(res.Message);
@@ -1670,17 +1676,18 @@ public partial class MainWindow : Window
 
     private void InspKill_Click(object sender, RoutedEventArgs e)
     {
-        var proc = GetSelectedProcess();
+        var proc = _displayedProcess;
+        long created = _displayedCreationTime;
         if (proc == null) return;
 
         var confirm = System.Windows.MessageBox.Show(
             LocalizationService.T("MsgKillBody", proc.ProcessName, proc.Pid),
             LocalizationService.T("MsgKillTitle"),
             MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+            MessageBoxImage.Warning, MessageBoxResult.No);
 
         if (confirm != MessageBoxResult.Yes) return;
-        SetFooterStatus(ProcessActionService.TerminateProcess(proc.Pid, proc.ProcessName).Message);
+        SetFooterStatus(Win32ProcessApi.Apply(proc, created, Win32ProcessApi.Operation.Terminate).Message);
     }
 
     private void InspSnooze_Click(object sender, RoutedEventArgs e)
@@ -2044,9 +2051,10 @@ public partial class MainWindow : Window
 
     private void InspLowerIo_Click(object sender, RoutedEventArgs e)
     {
-        var proc = GetSelectedProcess();
+        var proc = _displayedProcess;
+        long created = _displayedCreationTime;
         if (proc == null) return;
-        var res = ProcessActionService.LowerIoPriority(proc.Pid, proc.ProcessName);
+        var res = Win32ProcessApi.Apply(proc, created, Win32ProcessApi.Operation.LowerIo);
         SetFooterStatus(res.Message);
     }
 

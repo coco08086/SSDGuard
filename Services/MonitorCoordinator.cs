@@ -39,6 +39,7 @@ public sealed class MonitorCoordinator : IDisposable
     private readonly AnomalyDetector _detector = new();
     public LocalAiInferenceService AiService { get; } = new();
 
+    private long _sampleStarted;
     private readonly object _stateLock = new();
     private readonly Dictionary<string, ProcessWriteTracker> _trackers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, (string Name, string Path)> _pidPathCache = new();
@@ -159,6 +160,7 @@ public sealed class MonitorCoordinator : IDisposable
 
     private void SampleOnce()
     {
+        long sampleStarted = DateTime.UtcNow.ToFileTimeUtc();
         var now = DateTime.Now;
         var alertsToRaise = new List<AnomalyAlert>();
         MonitorTickSnapshot snapshot;
@@ -282,6 +284,7 @@ public sealed class MonitorCoordinator : IDisposable
                     }
                 }
 
+                _sampleStarted = sampleStarted;
                 snapshot = BuildSnapshotLocked(alertsToRaise);
             }
         }
@@ -353,6 +356,7 @@ public sealed class MonitorCoordinator : IDisposable
                     }
                 }
 
+                _sampleStarted = sampleStarted;
                 snapshot = BuildSnapshotLocked(alertsToRaise);
             }
         }
@@ -503,6 +507,7 @@ public sealed class MonitorCoordinator : IDisposable
                     ProcessKey = t.ProcessKey,
                     ProcessName = t.ProcessName,
                     Pid = t.LatestPid,
+                    SampleStarted = _sampleStarted,
                     ExecutablePath = t.ExecutablePath,
                     IsRunning = t.IsRunning,
                     IsSuspended = t.IsSuspended,

@@ -151,6 +151,7 @@ public class ProcessWriteTracker
 
 public class ProcessSnapshotView
 {
+    public long SampleStarted { get; init; }
     public string ProcessKey { get; init; } = string.Empty;
     public string ProcessName { get; init; } = string.Empty;
     public int Pid { get; init; }

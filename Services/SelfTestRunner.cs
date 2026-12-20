@@ -299,6 +299,30 @@ public static class SelfTestRunner
             results.Add(("AI-SUITE", false, ex.ToString()));
         }
 
+        // Read-only validation using the current process. Never dispatch a process action.
+        using (var current = Process.GetCurrentProcess())
+        {
+            long created = Win32ProcessApi.CreationTime(current.Id);
+            long sampled = DateTime.UtcNow.ToFileTimeUtc();
+            bool Match(long time, string? path = null, string? name = null, long? cutoff = null, bool running = true)
+                => Win32ProcessApi.MatchesIdentity(current.Handle, new ProcessSnapshotView
+                {
+                    Pid = current.Id,
+                    IsRunning = running,
+                    SampleStarted = cutoff ?? sampled,
+                    ProcessName = name ?? current.ProcessName,
+                    ExecutablePath = path ?? Environment.ProcessPath ?? string.Empty
+                }, time);
+
+            results.Add(("Identity.Valid", Match(created), "current image"));
+            results.Add(("Identity.RecycledPid", !Match(created - 1), "different creation time"));
+            results.Add(("Identity.NewerThanSample", !Match(created, cutoff: created - 1), "stale snapshot"));
+            results.Add(("Identity.Path", !Match(created, path: "another.exe"), "different path"));
+            results.Add(("Identity.Name", !Match(created, name: "other"), "different name"));
+            results.Add(("Identity.Exited", !Match(created, running: false), "inactive"));
+            results.Add(("Identity.Unknown", !Match(0), "missing time"));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;

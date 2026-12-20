@@ -127,70 +127,81 @@ public static class Win32ProcessApi
         }
     }
 
-    public static (bool Success, string Message) SuspendProcess(int pid)
-    {
-        IntPtr handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
-        if (handle == IntPtr.Zero)
-            return (false, "無法取得程序權限（可能需要以系統管理員身分執行 SSDGuard）。");
+    [DllImport("kernel32.dll")]
+    private static extern bool GetProcessTimes(IntPtr handle, out long created, out long exited, out long kernel, out long user);
 
-        try
-        {
-            int status = NtSuspendProcess(handle);
-            return status == 0
-                ? (true, $"已暫停程序 (PID {pid})。")
-                : (false, $"暫停失敗 (NTSTATUS: 0x{status:X8})。");
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
+    [DllImport("kernel32.dll", EntryPoint = "TerminateProcess", SetLastError = true)]
+    private static extern bool Terminate(IntPtr handle, uint exitCode);
+
+    internal enum Operation { Suspend, Resume, LowerIo, Terminate }
+
+    internal static long CreationTime(int pid)
+    {
+        if (pid <= 4) return 0;
+        var handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return 0;
+        try { return GetProcessTimes(handle, out long time, out _, out _, out _) ? time : 0; }
+        finally { CloseHandle(handle); }
     }
 
-    public static (bool Success, string Message) ResumeProcess(int pid)
+    internal static bool MatchesIdentity(IntPtr handle, Models.ProcessSnapshotView target, long expected)
     {
-        IntPtr handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid);
-        if (handle == IntPtr.Zero)
-            return (false, "無法取得程序權限（可能需要以系統管理員身分執行 SSDGuard）。");
+        if (!target.IsRunning || expected <= 0 || expected > target.SampleStarted ||
+            !GetProcessTimes(handle, out long actual, out _, out _, out _) || actual != expected)
+            return false;
 
-        try
-        {
-            int status = NtResumeProcess(handle);
-            return status == 0
-                ? (true, $"已恢復程序 (PID {pid})。")
-                : (false, $"恢復失敗 (NTSTATUS: 0x{status:X8})。");
-        }
-        finally
-        {
-            CloseHandle(handle);
-        }
+        var image = new StringBuilder(32768);
+        int size = image.Capacity;
+        if (!QueryFullProcessImageName(handle, 0, image, ref size)) return false;
+        string path = image.ToString();
+        string name = System.IO.Path.GetFileNameWithoutExtension(path);
+        return name.Equals(target.ProcessName, StringComparison.OrdinalIgnoreCase)
+            && !Services.ProcessActionService.IsCriticalSystemProcess(name)
+            && path.Equals(target.ExecutablePath, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Sets process I/O priority (0 = VeryLow, 2 = Normal) via NtSetInformationProcess(ProcessIoPriority).
-    /// Gently throttles runaway background disk writers without killing or losing data.
-    /// </summary>
-    public static (bool Success, string Message) SetProcessIoPriority(int pid, bool veryLow)
+    internal static (bool Success, string Message) Apply(Models.ProcessSnapshotView target, long expected, Operation action)
     {
-        IntPtr handle = OpenProcess(PROCESS_SET_INFORMATION, false, pid);
-        if (handle == IntPtr.Zero)
-            return (false, Services.LocalizationService.T("IoPriorityNoPerm"));
+        int pid = target.Pid;
+        if (pid <= 4 || pid == Environment.ProcessId || Services.ProcessActionService.IsCriticalSystemProcess(target.ProcessName))
+            return (false, "無法操作受保護的程序。");
 
+        const uint processTerminate = 1;
+        uint access = action switch
+        {
+            Operation.Terminate => processTerminate,
+            Operation.LowerIo => PROCESS_SET_INFORMATION,
+            _ => PROCESS_SUSPEND_RESUME
+        };
+        // Validate and act on the same kernel object even if Windows recycles the PID.
+        var handle = OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return (false, "程序已結束或權限不足。");
         try
         {
-            int ioPrio = veryLow ? 0 : 2;
-            int status = NtSetInformationProcess(handle, ProcessIoPriority, ref ioPrio, sizeof(int));
-            if (status == 0)
+            if (!MatchesIdentity(handle, target, expected))
+                return (false, "無法確認程序身分，請重新選取程序。");
+            if (action == Operation.Terminate)
+                return Terminate(handle, 1)
+                    ? (true, $"已終止程序 {target.ProcessName} (PID {pid})。")
+                    : (false, $"終止失敗 (Win32 {Marshal.GetLastWin32Error()})。");
+
+            int priority = 0;
+            int status = action switch
             {
-                return (true, veryLow
-                    ? Services.LocalizationService.T("IoPriorityLowered", pid)
-                    : Services.LocalizationService.T("IoPriorityRestored", pid));
-            }
-            return (false, $"I/O Priority failed (NTSTATUS: 0x{status:X8})");
+                Operation.Suspend => NtSuspendProcess(handle),
+                Operation.Resume => NtResumeProcess(handle),
+                Operation.LowerIo => NtSetInformationProcess(handle, ProcessIoPriority, ref priority, sizeof(int)),
+                _ => throw new ArgumentOutOfRangeException(nameof(action))
+            };
+            if (status != 0) return (false, $"操作失敗 (NTSTATUS: 0x{status:X8})。");
+            return (true, action switch
+            {
+                Operation.Suspend => $"已暫停程序 (PID {pid})。",
+                Operation.Resume => $"已恢復程序 (PID {pid})。",
+                _ => Services.LocalizationService.T("IoPriorityLowered", pid)
+            });
         }
-        finally
-        {
-            CloseHandle(handle);
-        }
+        finally { CloseHandle(handle); }
     }
 
     public static bool IsElevatedTaskAutoStartEnabled()
