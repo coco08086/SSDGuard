@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using SSDGuard.Models;
 
@@ -25,29 +26,35 @@ public static class PersonalHabitBaseline
                 history.ProcessBaselines[kv.Key] = stat;
             }
 
-            stat.SampleDays++;
-            double delta = dailyMB - stat.MeanDailyMB;
-            stat.MeanDailyMB += delta / stat.SampleDays;
-            double delta2 = dailyMB - stat.MeanDailyMB;
-            stat.M2DailyMB += delta * delta2;
+            if (stat.FreezeToday || stat.ObserveUntilUtc > DateTime.UtcNow) continue;
+            if (stat.SampleDays >= 7 && stat.MeanDailyMB > 0)
+                dailyMB = Math.Min(dailyMB, stat.MeanDailyMB * 1.2);
+
+            // Seed the rolling window from the previous release's aggregate.
+            if (stat.DailySamples.Count == 0 && stat.SampleDays > 0)
+                stat.DailySamples.AddRange(Enumerable.Repeat(stat.MeanDailyMB, Math.Min(13, stat.SampleDays)));
+            stat.DailySamples.Add(dailyMB);
+            if (stat.DailySamples.Count > 14) stat.DailySamples.RemoveAt(0);
+            stat.SampleDays = stat.DailySamples.Count;
+            double mean = stat.MeanDailyMB = stat.DailySamples.Average();
+            stat.M2DailyMB = stat.DailySamples.Sum(x => (x - mean) * (x - mean));
+            if (stat.PendingPeakMB > 0)
+                stat.PeakHourlyMB = stat.PeakHourlyMB <= 0 ? stat.PendingPeakMB :
+                    0.8 * stat.PeakHourlyMB + 0.2 * Math.Min(stat.PendingPeakMB, stat.PeakHourlyMB * 1.5);
+        }
+        foreach (var stat in history.ProcessBaselines.Values)
+        {
+            stat.FreezeToday = false;
+            stat.PendingPeakMB = 0;
         }
     }
 
     public static void ObserveHourlyPeak(HistoryStore history, string processKey, double last1HourMB)
     {
-        if (last1HourMB < 20.0) return;
-        history.ProcessBaselines ??= new(StringComparer.OrdinalIgnoreCase);
-
+        if (last1HourMB < 20) return;
         if (!history.ProcessBaselines.TryGetValue(processKey, out var stat))
-        {
-            stat = new ProcessBaselineStat { PeakHourlyMB = last1HourMB };
-            history.ProcessBaselines[processKey] = stat;
-            return;
-        }
-
-        // Exponentially decayed peak so one old spike doesn't permanently distort the baseline
-        if (last1HourMB > stat.PeakHourlyMB)
-            stat.PeakHourlyMB = stat.PeakHourlyMB * 0.7 + last1HourMB * 0.3;
+            history.ProcessBaselines[processKey] = stat = new();
+        stat.PendingPeakMB = Math.Max(stat.PendingPeakMB, last1HourMB);
     }
 
     /// <summary>

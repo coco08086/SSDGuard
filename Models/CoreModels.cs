@@ -147,6 +147,8 @@ public class DiagnosisResult
 
 public class AnomalyAlert
 {
+    public string BehaviorKey { get; set; } = "";
+    public long ImageStamp { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
     public DateTime Timestamp { get; set; } = DateTime.Now;
     public string ProcessName { get; set; } = string.Empty;
@@ -181,11 +183,20 @@ public class ProcessBaselineStat
     public int SampleDays { get; set; }
     public double MeanDailyMB { get; set; }
     public double M2DailyMB { get; set; }
+    public List<double> DailySamples { get; set; } = new();
+    public double PendingPeakMB { get; set; }
+    public bool FreezeToday { get; set; }
+    public string ImagePath { get; set; } = "";
+    public long ImageStamp { get; set; }
+    public DateTime ObserveUntilUtc { get; set; }
+    public bool SmartTrust { get; set; }
+    public Dictionary<string, string> Feedback { get; set; } = new();
     public double PeakHourlyMB { get; set; }
 }
 
 public class HistoryStore
 {
+    public Dictionary<string, DateTime> SnoozesUtc { get; set; } = new();
     public string DateKey { get; set; } = DateTime.Now.ToString("yyyy-MM-dd");
     public Dictionary<string, DailyProcessSummary> TodayProcesses { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, long> DailyTotalBytesByDate { get; set; } = new();

@@ -68,6 +68,8 @@ public sealed class MonitorCoordinator : IDisposable
         _storage = storage;
         Config = _storage.LoadConfig();
         History = _storage.LoadHistory();
+        foreach (var pair in History.SnoozesUtc)
+            if (pair.Value > DateTime.UtcNow) _detector.SnoozeProcess(pair.Key, pair.Value - DateTime.UtcNow);
 
         // Hydrate today's totals into trackers so restarts preserve daily totals
         foreach (var kv in History.TodayProcesses)
@@ -778,6 +780,49 @@ public sealed class MonitorCoordinator : IDisposable
         return verdict;
     }
 
+    public (int Days, double Daily, double Hourly, bool Trusted, DateTime Until, int Rules, bool Frozen) HabitSummary(string name)
+    {
+        lock (_stateLock)
+        {
+            if (!History.ProcessBaselines.TryGetValue(name.ToLowerInvariant(), out var s)) return default;
+            return (s.SampleDays, s.MeanDailyMB, s.PeakHourlyMB, s.SmartTrust, s.ObserveUntilUtc, s.Feedback.Count, s.FreezeToday);
+        }
+    }
+
+    public bool UpdateHabit(string name, string action, AnomalyAlert? alert = null)
+    {
+        lock (_stateLock)
+        {
+            string key = name.ToLowerInvariant();
+            if (!History.ProcessBaselines.TryGetValue(key, out var s))
+                History.ProcessBaselines[key] = s = new();
+            if (action == "reset")
+                History.ProcessBaselines[key] = new() { FreezeToday = true };
+            else if (action is "trust" or "remove")
+            {
+                if (action == "trust") RemoveFromWhitelist(name);
+                s.SmartTrust = action == "trust";
+            }
+            else
+            {
+                if (alert == null || alert.ImageStamp == 0 || alert.ImageStamp != s.ImageStamp ||
+                    string.IsNullOrEmpty(alert.BehaviorKey) ||
+                    !string.Equals(alert.ExecutablePath, s.ImagePath, StringComparison.OrdinalIgnoreCase)) return false;
+                if (action == "clear") s.Feedback.Remove(alert.BehaviorKey);
+                else
+                {
+                    if (s.Feedback.Count >= 32 && !s.Feedback.ContainsKey(alert.BehaviorKey))
+                        s.Feedback.Remove(s.Feedback.Keys.First());
+                    s.Feedback[alert.BehaviorKey] = action;
+                    if (action is "abnormal" or "install") s.FreezeToday = true;
+                }
+                if (_trackers.TryGetValue(key, out var t)) t.LastAlertTime = null;
+            }
+            PersistHistoryNow();
+            return true;
+        }
+    }
+
     public void AddToWhitelist(string processName)
     {
         lock (_stateLock)
@@ -802,7 +847,13 @@ public sealed class MonitorCoordinator : IDisposable
 
     public void SnoozeProcess(string processName, TimeSpan duration)
     {
-        _detector.SnoozeProcess(processName, duration);
+        lock (_stateLock)
+        {
+            _detector.SnoozeProcess(processName, duration);
+            if (duration > TimeSpan.Zero) History.SnoozesUtc[processName.ToLowerInvariant()] = DateTime.UtcNow + duration;
+            else History.SnoozesUtc.Remove(processName.ToLowerInvariant());
+            PersistHistoryNow();
+        }
     }
 
     public void MarkSuspended(string processKey, bool suspended)

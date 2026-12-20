@@ -635,6 +635,84 @@ public static class SelfTestRunner
         Record("Code opt out", Eval(Editor(380))?.Severity == AlertSeverity.Critical, "user settings");
         cfg.RecordRoutineWarningsOnly = true;
 
+        var learned = new HistoryStore();
+        var profile = learned.ProcessBaselines["chrome"] = new ProcessBaselineStat
+        {
+            SampleDays = 7, MeanDailyMB = 1500, PeakHourlyMB = 1000, SmartTrust = true
+        };
+        AnomalyAlert? Learn(ProcessWriteTracker writer)
+        {
+            writer.ExecutablePath = typeof(SelfTestRunner).Assembly.Location;
+            return new AnomalyDetector().Evaluate(writer, cfg, 2, null, learned);
+        }
+        cfg.RecordRoutineWarningsOnly = false;
+        var quiet = Learn(Browser(1334));
+        Record("Trust bounded cache", quiet?.Severity == AlertSeverity.Info, "mature profile");
+        profile.SmartTrust = false;
+        string pattern = quiet?.BehaviorKey ?? "";
+        profile.Feedback[pattern] = "normal";
+        Record("Trust exact feedback", Learn(Browser(1334))?.Severity == AlertSeverity.Info, pattern);
+        profile.Feedback[pattern] = "abnormal";
+        Record("Trust negative feedback", Learn(Browser(600))?.Severity == AlertSeverity.Critical, "prior flag");
+        profile.Feedback[pattern] = "normal";
+        profile.ImageStamp--;
+        var changed = Learn(Browser(1334));
+        Record("Trust update", changed?.Severity == AlertSeverity.Critical && profile.Feedback.Count == 0 &&
+            profile.ObserveUntilUtc > DateTime.UtcNow.AddHours(23) && profile.FreezeToday, "24h observation");
+        learned.TodayProcesses["chrome"] = new DailyProcessSummary { TotalBytes = 9000 * MB };
+        PersonalHabitBaseline.ObserveHourlyPeak(learned, "chrome", 8000);
+        PersonalHabitBaseline.RecordDayRollover(learned);
+        Record("Trust freeze", profile.SampleDays == 7 && profile.MeanDailyMB == 1500 &&
+            profile.PeakHourlyMB == 1000 && profile.PendingPeakMB == 0, "skip anomalous day");
+        profile.ObserveUntilUtc = DateTime.MinValue;
+        profile.PeakHourlyMB = 60;
+        cfg.RecordRoutineWarningsOnly = true;
+        Record("Trust early deviation", Learn(Browser(300))?.Severity == AlertSeverity.Critical, "5x before 500 MB");
+        profile.SampleDays = 6;
+        Record("Trust cold start", Learn(Browser(300)) == null, "insufficient samples");
+        var sleeping = new AnomalyDetector();
+        sleeping.SnoozeProcess("chrome", TimeSpan.FromHours(1));
+        Record("Trust ceiling", sleeping.Evaluate(Browser(32768), cfg, 2)?.Severity == AlertSeverity.Critical, "snooze");
+        var loopWriter = MakeTracker("editor", 42, "", 2, 190, 200, 0.2);
+        for (int j = 0; j < 40; j++) AddFile(loopWriter, @"C:\Temp\debug.log", 2 * MB, now.AddSeconds(-j * 4));
+        Record("Trust log loop", Eval(loopWriter)?.Severity == AlertSeverity.Critical, "same file 156s");
+        foreach (string writer in new[] { "chrome", "obs64" })
+        {
+            var media = MakeTracker(writer, 40, "", 2, 190, 200, 0.2);
+            for (int j = 39; j >= 0; j--) AddFile(media, @"C:\Users\u\Downloads\video.mp4", 2 * MB, now.AddSeconds(-j * 4));
+            Record("Trust media " + writer, Eval(media)?.Severity != AlertSeverity.Critical, "normal media writes");
+        }
+        var rolling = new HistoryStore();
+        for (int j = 0; j < 20; j++)
+        {
+            rolling.TodayProcesses["demo"] = new DailyProcessSummary { TotalBytes = (j == 19 ? 1000 : 100) * MB };
+            PersonalHabitBaseline.RecordDayRollover(rolling);
+        }
+        var window = rolling.ProcessBaselines["demo"];
+        Record("Trust window", window.SampleDays == 14 && window.MeanDailyMB < 102, "14 days, clipped growth");
+
+        string sandbox = Directory.CreateTempSubdirectory("SSDGuard-trust-").FullName;
+        try
+        {
+            var store = new StorageService(sandbox);
+            window.SmartTrust = true;
+            window.Feedback["example"] = "normal";
+            rolling.SnoozesUtc["demo"] = DateTime.UtcNow.AddHours(1);
+            rolling.SnoozesUtc["expired"] = DateTime.UtcNow.AddMinutes(-1);
+            if (quiet != null) rolling.RecentAlerts.Add(quiet);
+            store.SaveHistory(rolling);
+            var restored = store.LoadHistory();
+            Record("Trust persistence", restored.ProcessBaselines.TryGetValue("demo", out var saved) &&
+                saved.SmartTrust && saved.Feedback["example"] == "normal" && saved.DailySamples.Count == 14 &&
+                restored.SnoozesUtc.Count == 1 && restored.SnoozesUtc.ContainsKey("demo") &&
+                restored.RecentAlerts.FirstOrDefault()?.BehaviorKey == pattern, "restart and expiry");
+        }
+        finally
+        {
+            File.Delete(Path.Combine(sandbox, "history.json"));
+            Directory.Delete(sandbox);
+        }
+
         // FP-01: System routine 24 GB/day + VSS SVI + Unity cache
         {
             var t = MakeTracker("System", 4, "", 40, 384, 2000, 24);

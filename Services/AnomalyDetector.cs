@@ -78,13 +78,10 @@ public class AnomalyDetector
             }
         }
 
-        // Skip alerts if whitelisted or snoozed (still keep metrics updated)
-        if (IsWhitelisted(tracker.ProcessName, config) || IsSnoozed(tracker.ProcessName))
+        if (IsWhitelisted(tracker.ProcessName, config))
         {
             tracker.CurrentStatus = AlertSeverity.Info;
-            tracker.CurrentStatusText = IsWhitelisted(tracker.ProcessName, config)
-                ? LocalizationService.T("StateWhitelisted")
-                : LocalizationService.T("StateSnoozed");
+            tracker.CurrentStatusText = LocalizationService.T("StateWhitelisted");
             return null;
         }
 
@@ -93,6 +90,20 @@ public class AnomalyDetector
         {
             tracker.CurrentStatus = AlertSeverity.Info;
             tracker.CurrentStatusText = LocalizationService.T("StateNormal");
+            return null;
+        }
+
+        var habit = history == null ? null : BehaviorPolicy.Track(history, tracker);
+        bool observing = habit?.ObserveUntilUtc > DateTime.UtcNow;
+        double ratio = BehaviorPolicy.Ratio(habit, last1HourMB, todayGB * 1024);
+        bool unusual = ratio >= 4 && (last1HourMB >= 100 || todayGB * 1024 >= 200);
+        bool extreme = last1MinMB >= 4096 || last1HourMB >= 32768 || todayGB >= 128;
+        if (habit != null && (unusual || extreme)) habit.FreezeToday = true;
+        if (!extreme && IsSnoozed(tracker.ProcessName))
+        {
+            if (habit != null) habit.FreezeToday = true;
+            tracker.CurrentStatus = AlertSeverity.Info;
+            tracker.CurrentStatusText = LocalizationService.T("StateSnoozed");
             return null;
         }
 
@@ -131,6 +142,14 @@ public class AnomalyDetector
             triggeredType = AnomalyType.StealthSustainedTrickle;
             severity = AlertSeverity.Warning;
             triggerReason = LocalizationService.T("ReasonStealthTrickle", tracker.ConsecutiveTrickleMinutes, config.SustainedTrickleMBPerMin);
+        }
+
+        if (extreme || (config.EnableSmartFilter && unusual))
+        {
+            triggeredType ??= last1HourMB >= 100 ? AnomalyType.StealthHourly : AnomalyType.StealthDaily;
+            severity = AlertSeverity.Critical;
+            triggerReason = (extreme ? BehaviorPolicy.Text("超過極端寫入上限", "Extreme write limit reached")
+                : BehaviorPolicy.Text($"寫入量達個人基準 {ratio:0.0} 倍", $"Writes at {ratio:0.0}× baseline")) + " " + triggerReason;
         }
 
         bool aiReady = config.EnableLocalAi && aiService is { IsEnabled: true, IsLoaded: true };
@@ -213,11 +232,25 @@ public class AnomalyDetector
 
         bool aiMalicious = aiVerdict is { CanEscalate: true };
 
-        if (aiMalicious)
+        var primary = assessmentTopFiles.Where(f => f.RecentBytes > 0).OrderByDescending(f => f.RecentBytes).FirstOrDefault();
+        var representative = assessmentTopFiles.FirstOrDefault(f => f.RecentBytes > 0 &&
+            f.IntentKind == assessment.DominantIntent && !f.FilePath.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) ?? primary;
+        string key = BehaviorPolicy.Key(assessment.DominantIntent, triggeredType.Value, representative);
+        string? feedback = tracker.ImageKnown && key.Length > 0 ? habit?.Feedback.GetValueOrDefault(key) : null;
+        bool loop = primary?.IntentKind is WriteIntentKind.LogOrTelemetry or WriteIntentKind.CrashDump
+            or WriteIntentKind.DatabaseOrState or WriteIntentKind.AiWorkspaceOrPlugin &&
+            BehaviorPolicy.Loop(tracker, primary);
+        bool flagged = feedback == "abnormal";
+        bool protect = aiMalicious || extreme || (config.EnableSmartFilter && (unusual || flagged || loop));
+        bool risky = assessment.IsHighRiskAnomaly || assessmentTopFiles.Any(f => f.RecentBytes > 0 &&
+            f.IntentKind is WriteIntentKind.CrashDump or WriteIntentKind.LogOrTelemetry or WriteIntentKind.MemorySwap or WriteIntentKind.ReplayBuffer);
+        bool reviewing = observing && config.EnableSmartFilter;
+        if (habit != null && (protect || risky || reviewing || feedback == "install")) habit.FreezeToday = true;
+        if (protect)
         {
             severity = AlertSeverity.Critical;
         }
-        else if (config.EnableSmartFilter && assessment.ShouldSuppressAlert)
+        else if (!reviewing && config.EnableSmartFilter && assessment.ShouldSuppressAlert && !(habit?.SmartTrust == true && risky))
         {
             tracker.CurrentStatus = AlertSeverity.Info;
             tracker.CurrentStatusText = assessment.SuppressionBadge;
@@ -232,19 +265,30 @@ public class AnomalyDetector
             severity = AlertSeverity.Critical;
         }
 
-        bool routineVolume = !aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+        bool routineVolume = !protect && !reviewing && !risky && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
             !assessment.IsHighRiskAnomaly && last1HourMB < 2048 && todayGB < 8 &&
             IsRoutineVolume(tracker.ProcessName, triggeredType, last1MinMB, assessmentTopFiles);
 
-        if (routineVolume)
+        bool trusted = !protect && !reviewing && !risky && config.EnableSmartFilter &&
+            tracker.ImageKnown && key.Length > 0 && triggeredType != AnomalyType.BurstSpeed &&
+            last1MinMB < 512 && last1HourMB < 2048 && todayGB < 8 &&
+            (feedback == "normal" || (feedback == "install" && assessment.DominantIntent is
+                WriteIntentKind.InstallerOrUpdate or WriteIntentKind.AiWorkspaceOrPlugin) ||
+             (habit?.SmartTrust == true && habit.SampleDays >= 7 && ratio <= 2 &&
+                assessment.DominantIntent is WriteIntentKind.InstallerOrUpdate or WriteIntentKind.AppCacheOrTemp
+                    or WriteIntentKind.ShaderCache or WriteIntentKind.UserDownloadOrMedia));
+
+        if (routineVolume || trusted)
             severity = AlertSeverity.Info;
-        else if (!aiMalicious && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
+        else if (!protect && !reviewing && !risky && config.EnableSmartFilter && config.RecordRoutineWarningsOnly &&
             severity == AlertSeverity.Warning && !assessment.IsHighRiskAnomaly &&
             triggeredType != AnomalyType.BurstSpeed)
         {
             severity = AlertSeverity.Info;
         }
 
+        if (habit != null && severity != AlertSeverity.Info)
+            habit.FreezeToday = true;
         tracker.CurrentStatus = severity;
         tracker.CurrentStatusText = aiMalicious
             ? LocalizationService.T("AiBadgeMalicious")
@@ -257,7 +301,8 @@ public class AnomalyDetector
 
         // Only fresh writes can generate an event. A silent record must never delay a real warning.
         if (tracker.WriteBytesPerSec <= 0) return null;
-        bool promoted = tracker.LastAlertSeverity == AlertSeverity.Info && severity != AlertSeverity.Info;
+        bool promoted = (tracker.LastAlertSeverity == AlertSeverity.Info && severity != AlertSeverity.Info) ||
+            (protect && tracker.LastAlertSeverity == AlertSeverity.Warning);
         if (!promoted && triggeredType == AnomalyType.StealthSustainedTrickle && tracker.TrickleReported)
             return null;
 
@@ -291,14 +336,26 @@ public class AnomalyDetector
         string enrichedReason = assessment.DominantIntent != WriteIntentKind.Unknown
             ? $"[{assessment.DominantLabel}] {triggerReason}"
             : triggerReason;
-        if (!routineVolume && aiVerdict is { IsUncertain: false } && (aiMalicious || aiVerdict.PredictedClass == AiBehaviorClass.AbnormalWear))
+        string context = extreme ? "" :
+            loop ? BehaviorPolicy.Text("同一檔案反覆寫入", "Repeated writes to one file") :
+            flagged ? BehaviorPolicy.Text("曾標記為異常", "Previously flagged") :
+            reviewing ? BehaviorPolicy.Text("程式變更後觀察中", "Monitoring changed executable") :
+            trusted ? BehaviorPolicy.Text("符合信任條件", "Matches trusted behavior") :
+            routineVolume ? BehaviorPolicy.Text("符合快取或安裝特徵", "Cache or extension installation") : "";
+        if (habit != null && habit.SampleDays >= 7 && ratio >= 4 && config.EnableSmartFilter)
+            enrichedReason += BehaviorPolicy.Text($"（日均 {habit.MeanDailyMB:N0} MB，小時基準 {habit.PeakHourlyMB:N0} MB）",
+                $" (daily mean {habit.MeanDailyMB:N0} MB, hourly baseline {habit.PeakHourlyMB:N0} MB)");
+        if (context.Length > 0) enrichedReason = $"[{context}] {enrichedReason}";
+        if (aiMalicious && aiVerdict != null)
         {
             string aiTag = LocalizationService.T($"AiClass_{aiVerdict.PredictedClass}");
-            enrichedReason = $"[AI: {aiTag} {aiVerdict.Confidence:0%}] {enrichedReason}";
+            enrichedReason = $"[AI: {aiTag}] {enrichedReason}";
         }
 
         return new AnomalyAlert
         {
+            BehaviorKey = key,
+            ImageStamp = tracker.ImageKnown ? habit?.ImageStamp ?? 0 : 0,
             Timestamp = now,
             ProcessName = tracker.ProcessName,
             Pid = tracker.LatestPid,

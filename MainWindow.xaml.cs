@@ -224,7 +224,7 @@ public partial class MainWindow : Window
         InspLowerIoBtn.Content = LocalizationService.T("BtnLowerIo");
         InspKillBtn.Content = LocalizationService.T("BtnKill");
         InspSnoozeBtn.Content = LocalizationService.T("BtnSnooze");
-        InspWhitelistBtn.Content = LocalizationService.T("BtnWhitelist");
+        InspWhitelistBtn.Content = BehaviorPolicy.Text("智慧信任 ▾", "Smart trust ▾");
         InspCopyBtn.Content = LocalizationService.T("BtnCopyReport");
         InspCounterHeader.Text = LocalizationService.T("HeaderCountermeasures");
         InspFilesHeader.Text = LocalizationService.T("HeaderTargetFiles");
@@ -236,7 +236,7 @@ public partial class MainWindow : Window
         AlertDetailEmptyHint.Text = LocalizationService.T("AlertDetailEmpty");
         AlertOpenExeBtn.Content = LocalizationService.T("BtnOpenExe");
         AlertOpenTargetBtn.Content = LocalizationService.T("BtnOpenTarget");
-        AlertWhitelistBtn.Content = LocalizationService.T("BtnWhitelist");
+        AlertWhitelistBtn.Content = BehaviorPolicy.Text("行為回饋與信任 ▾", "Feedback & trust ▾");
         AlertCopyBtn.Content = LocalizationService.T("BtnCopyFullReport");
         AlertStepsHeaderText.Text = LocalizationService.T("AlertStepsHeader");
         AlertFilesHeaderText.Text = LocalizationService.T("AlertFilesHeader");
@@ -307,7 +307,7 @@ public partial class MainWindow : Window
         BtnOpenDataDir.Content = LocalizationService.T("BtnOpenDataDir");
 
         SecWhitelistText.Text = LocalizationService.T("SecWhitelist");
-        WhitelistHintText.Text = LocalizationService.T("WhitelistHint");
+        WhitelistHintText.Text = BehaviorPolicy.Text("永久白名單會完全停用警報。建議從程序詳情選擇智慧信任。", "Permanent exclusions disable all alerts. Use Smart trust in process details for conditional filtering.");
         BtnAddWhitelist.Content = LocalizationService.T("BtnAdd");
         BtnRemoveWhitelist.Content = LocalizationService.T("BtnRemove");
 
@@ -1141,7 +1141,8 @@ public partial class MainWindow : Window
         InspAiClassText.Text = ai.IsUncertain ? LocalizationService.T("AiUncertain") : LocalizationService.T($"AiClass_{ai.PredictedClass}");
         InspAiClassText.Foreground = ai.PredictedClass is AiBehaviorClass.SuspiciousMalicious or AiBehaviorClass.AbnormalWear
             ? accent : BrushTextPath;
-        InspAiConfText.Text = $"{ai.Confidence * 100f:0.0}%";
+        InspAiConfText.Text = $"{ai.Confidence:0.00}";
+        InspAiConfText.ToolTip = BehaviorPolicy.Text("模型分數 0–1，未經機率校準", "Model score 0–1, not a calibrated probability");
         InspAiConfText.Foreground = accent;
         InspAiBackendText.Text = $"{ShortenDeviceName(ai.ActiveBackend)} · {ai.InferenceMs:0.00} ms";
 
@@ -1705,9 +1706,69 @@ public partial class MainWindow : Window
     {
         var proc = GetSelectedProcess();
         if (proc == null) return;
-        _coordinator.AddToWhitelist(proc.ProcessName);
-        RefreshWhitelistUi();
-        SetFooterStatus(LocalizationService.T("StatusWhitelisted", proc.ProcessName));
+        OpenTrustMenu(InspWhitelistBtn, proc.ProcessName, null);
+    }
+
+    private void OpenTrustMenu(System.Windows.Controls.Button anchor, string name, AnomalyAlert? alert)
+    {
+        string T(string zh, string en) => BehaviorPolicy.Text(zh, en);
+        var h = _coordinator.HabitSummary(name);
+        var menu = new System.Windows.Controls.ContextMenu { PlacementTarget = anchor,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        void Item(string label, Action? click = null)
+        {
+            var item = new System.Windows.Controls.MenuItem { Header = label, IsEnabled = click != null };
+            if (click != null) item.Click += (_, _) => click();
+            menu.Items.Add(item);
+        }
+        void Change(string action)
+        {
+            bool ok = _coordinator.UpdateHabit(name, action, alert);
+            RefreshWhitelistUi();
+            SetFooterStatus(name + " · " + (ok ? T("已更新行為設定", "Behavior settings updated") :
+                T("缺少近期路徑或程式已變更，未套用回饋", "Missing path or changed executable. Feedback not applied.")));
+        }
+        Item($"{name} · {h.Days}/14 {T("樣本日", "sample days")} · {h.Rules} {T("回饋規則", "rules")}");
+        Item(T($"日均 {h.Daily:N0} MB · 小時基準 {h.Hourly:N0} MB", $"Daily mean {h.Daily:N0} MB · Hourly baseline {h.Hourly:N0} MB"));
+        if (h.Until > DateTime.UtcNow) Item(T("更新觀察至 ", "Observing until ") + h.Until.ToLocalTime().ToString("g"));
+        if (h.Frozen) Item(T("今日暫停學習", "Learning paused today"));
+        if (_coordinator.Config.Whitelist.Any(w => w.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            Item(T("目前完全忽略，開啟智慧信任可取代", "Fully excluded. Enable smart trust to replace."));
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        Item(h.Trusted ? T("取消智慧信任", "Remove smart trust") : T("智慧信任（滿 7 天後依行為判斷）", "Smart trust after 7 sample days"),
+            () => Change(h.Trusted ? "remove" : "trust"));
+        if (alert != null)
+        {
+            if (alert.ImageStamp != 0 && alert.BehaviorKey.Length > 0)
+            {
+                Item(T("此類寫入正常", "Expected behavior"), () => Change("normal"));
+                Item(T("正在安裝或更新", "Installing or updating"), () => Change("install"));
+                Item(T("此類寫入異常", "Flag as abnormal"), () => Change("abnormal"));
+                Item(T("移除此類回饋", "Clear this feedback"), () => Change("clear"));
+            }
+            else Item(T("無可辨識的行為樣本", "No identifiable behavior sample"));
+        }
+        Item(T("恢復通知", "Resume notifications"), () =>
+        {
+            _coordinator.SnoozeProcess(name, TimeSpan.Zero);
+            SetFooterStatus(name + " · " + T("已恢復通知", "Notifications resumed"));
+        });
+        foreach (int hours in new[] { 1, 24, 168 })
+        {
+            string duration = hours == 168 ? T("7 天", "7 days") : $"{hours} h";
+            Item(T("暫停通知 ", "Snooze ") + duration, () =>
+            {
+                _coordinator.SnoozeProcess(name, TimeSpan.FromHours(hours));
+                SetFooterStatus(name + " · " + T("已暫停通知 ", "Snoozed ") + duration);
+            });
+        }
+        Item(T("重設學習、信任與回饋…", "Reset learning, trust and feedback…"), () =>
+        {
+            if (System.Windows.MessageBox.Show(this, T("清除此程式的基準、智慧信任及回饋？", "Clear baseline, smart trust and feedback?"),
+                name, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                Change("reset");
+        });
+        menu.IsOpen = true;
     }
 
     private void InspCopyReport_Click(object sender, RoutedEventArgs e)
@@ -1758,9 +1819,7 @@ public partial class MainWindow : Window
     private void AlertWhitelist_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedAlert == null) return;
-        _coordinator.AddToWhitelist(_selectedAlert.ProcessName);
-        RefreshWhitelistUi();
-        SetFooterStatus(LocalizationService.T("StatusWhitelisted", _selectedAlert.ProcessName));
+        OpenTrustMenu(AlertWhitelistBtn, _selectedAlert.ProcessName, _selectedAlert);
     }
 
     private void AlertCopyReport_Click(object sender, RoutedEventArgs e)
@@ -1886,6 +1945,9 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(name)) return;
 
+        if (System.Windows.MessageBox.Show(this, BehaviorPolicy.Text("完全忽略此程序？即使更新後異常或大量寫入也不會通知。", "Ignore all alerts, including extreme writes and changes after updates?"),
+            name, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        _coordinator.UpdateHabit(name, "remove");
         _coordinator.AddToWhitelist(name);
         NewWhitelistBox.Clear();
         RefreshWhitelistUi();

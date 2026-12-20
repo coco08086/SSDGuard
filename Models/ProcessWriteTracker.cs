@@ -21,6 +21,8 @@ public readonly struct TimedWriteSample
 
 public class ProcessWriteTracker
 {
+    internal DateTime NextImageCheckUtc;
+    internal bool ImageKnown;
     public string ProcessKey { get; } // Normalized process name (e.g. "nordvpn-service")
     public string ProcessName { get; set; }
     public int LatestPid { get; set; }

@@ -22,11 +22,12 @@ public class StorageService
     public string ConfigPath => Path.Combine(DataDirectory, "config.json");
     public string HistoryPath => Path.Combine(DataDirectory, "history.json");
 
-    public StorageService()
+    public StorageService() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SSDGuard")) { }
+
+    internal StorageService(string directory)
     {
-        DataDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "SSDGuard");
+        DataDirectory = directory;
         Directory.CreateDirectory(DataDirectory);
     }
 
@@ -84,6 +85,12 @@ public class StorageService
                     store.DailyTotalBytesByDate ??= new();
                     store.ProcessBaselines ??= new(StringComparer.OrdinalIgnoreCase);
                     store.RecentAlerts ??= new();
+                    store.SnoozesUtc ??= new();
+                    foreach (var stat in store.ProcessBaselines.Values)
+                    {
+                        stat.Feedback ??= new();
+                        stat.DailySamples ??= new();
+                    }
 
                     // Roll over day if needed
                     if (!string.Equals(store.DateKey, todayKey, StringComparison.Ordinal))
@@ -126,18 +133,23 @@ public class StorageService
             var slimStore = new HistoryStore
             {
                 DateKey = history.DateKey,
+                SnoozesUtc = history.SnoozesUtc.Where(x => x.Value > DateTime.UtcNow)
+                    .ToDictionary(x => x.Key, x => x.Value),
                 TodayProcesses = history.TodayProcesses,
                 DailyTotalBytesByDate = history.DailyTotalBytesByDate
                     .OrderByDescending(kv => kv.Key)
                     .Take(35)
                     .ToDictionary(kv => kv.Key, kv => kv.Value),
                 ProcessBaselines = (history.ProcessBaselines ?? new())
-                    .OrderByDescending(kv => kv.Value.SampleDays)
+                    .OrderByDescending(kv => kv.Value.SmartTrust || kv.Value.Feedback.Count > 0)
+                    .ThenByDescending(kv => kv.Value.SampleDays)
                     .ThenByDescending(kv => kv.Value.MeanDailyMB + kv.Value.PeakHourlyMB)
-                    .Take(200)
+                    .Take(Math.Max(200, history.ProcessBaselines?.Values.Count(s => s.SmartTrust || s.Feedback.Count > 0) ?? 0))
                     .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
                 RecentAlerts = history.RecentAlerts.Select(a => new AnomalyAlert
                 {
+                    BehaviorKey = a.BehaviorKey,
+                    ImageStamp = a.ImageStamp,
                     Id = a.Id,
                     Timestamp = a.Timestamp,
                     ProcessName = a.ProcessName,
