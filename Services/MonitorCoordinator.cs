@@ -40,7 +40,7 @@ public sealed class MonitorCoordinator : IDisposable
 
     private readonly object _stateLock = new();
     private readonly Dictionary<string, ProcessWriteTracker> _trackers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<int, string> _pidPathCache = new();
+    private readonly Dictionary<int, (string Name, string Path)> _pidPathCache = new();
     private readonly Queue<double> _speedHistoryMBps = new();
 
     private CancellationTokenSource? _cts;
@@ -360,9 +360,22 @@ public sealed class MonitorCoordinator : IDisposable
             };
             _trackers[key] = tracker;
         }
-        else if (string.IsNullOrEmpty(tracker.ExecutablePath) && !string.IsNullOrEmpty(exePath))
+        else if (!string.IsNullOrEmpty(exePath))
         {
-            tracker.ExecutablePath = exePath;
+            if (string.IsNullOrEmpty(tracker.ExecutablePath))
+            {
+                tracker.ExecutablePath = exePath;
+            }
+            else
+            {
+                string newExeName = System.IO.Path.GetFileNameWithoutExtension(exePath);
+                string oldExeName = System.IO.Path.GetFileNameWithoutExtension(tracker.ExecutablePath);
+                if (string.Equals(newExeName, processName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(oldExeName, processName, StringComparison.OrdinalIgnoreCase))
+                {
+                    tracker.ExecutablePath = exePath;
+                }
+            }
         }
         return tracker;
     }
@@ -535,12 +548,14 @@ public sealed class MonitorCoordinator : IDisposable
                     alivePids.Add(pid);
                     if (!map.TryGetValue(name, out var entry))
                     {
-                        if (!_pidPathCache.TryGetValue(pid, out string? path))
+                        if (!_pidPathCache.TryGetValue(pid, out var cached) ||
+                            !string.Equals(cached.Name, name, StringComparison.OrdinalIgnoreCase))
                         {
-                            path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
-                            _pidPathCache[pid] = path;
+                            string path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
+                            cached = (name, path);
+                            _pidPathCache[pid] = cached;
                         }
-                        entry = (pid, path, new List<int> { pid });
+                        entry = (pid, cached.Path, new List<int> { pid });
                         map[name] = entry;
                     }
                     else

@@ -23,6 +23,11 @@ public static class DevicePathMapper
         if (string.IsNullOrWhiteSpace(rawPath)) return string.Empty;
 
         string path = rawPath.Trim();
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+            path = @"\\" + path[8..];
+        else if (path.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase))
+            path = path[4..];
+
         if (path.Length >= 2 && path[1] == ':')
             return path;
 

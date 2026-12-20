@@ -123,6 +123,8 @@ public sealed class EtwDiskMonitor : IDisposable
             _session.Source.Kernel.ProcessStart += data =>
             {
                 string name = !string.IsNullOrWhiteSpace(data.ProcessName) ? data.ProcessName : $"PID_{data.ProcessID}";
+                if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    name = name[..^4];
                 string path = Win32ProcessApi.TryGetProcessPath(data.ProcessID) ?? data.ImageFileName ?? string.Empty;
                 _procInfoCache[data.ProcessID] = (name, path, DateTime.UtcNow);
             };
@@ -188,14 +190,20 @@ public sealed class EtwDiskMonitor : IDisposable
             return "System";
         }
 
+        string normalizedEtwName = etwName ?? string.Empty;
+        if (normalizedEtwName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            normalizedEtwName = normalizedEtwName[..^4];
+
         if (_procInfoCache.TryGetValue(pid, out var cached) &&
-            (DateTime.UtcNow - cached.LastChecked).TotalSeconds < 60)
+            (DateTime.UtcNow - cached.LastChecked).TotalSeconds < 60 &&
+            (string.IsNullOrWhiteSpace(normalizedEtwName) ||
+             string.Equals(cached.Name, normalizedEtwName, StringComparison.OrdinalIgnoreCase)))
         {
             exePath = cached.Path;
             return cached.Name;
         }
 
-        string name = etwName ?? string.Empty;
+        string name = normalizedEtwName;
         string path = Win32ProcessApi.TryGetProcessPath(pid) ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(name))
@@ -211,10 +219,6 @@ public sealed class EtwDiskMonitor : IDisposable
                     ? System.IO.Path.GetFileNameWithoutExtension(path)
                     : $"PID_{pid}";
             }
-        }
-        else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            name = name[..^4];
         }
 
         _procInfoCache[pid] = (name, path, DateTime.UtcNow);

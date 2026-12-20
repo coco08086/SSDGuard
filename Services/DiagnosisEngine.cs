@@ -315,8 +315,46 @@ public static class DiagnosisEngine
             };
         }
 
-        // 7. Browsers
-        if (ContainsAny(name, "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"))
+        // 7. Windows Defender / Search / Telemetry / Update / System Services (before Browsers so "search*" never hits "arc")
+        if (ContainsAny(name, "msmpeng", "mpdefender", "nissrv", "securityhealth", "searchindexer", "searchprotocolhost", "searchfilterhost", "compattelrunner", "tiworker", "trustedinstaller", "svchost", "mousocoreworker", "usocoreworker", "vssvc", "crossdeviceservice", "windowspackagemanagerserver"))
+        {
+            return lang switch
+            {
+                "zh-CN" => Make("Windows 系统服务", $"{name} 防毒扫描、索引、跨设备同步或系统更新写入",
+                    "MsMpEng 为 Defender 扫描、SearchIndexer/SearchProtocolHost/SearchFilterHost 为搜索索引、TiWorker/MoUsoCoreWorker/svchost 为系统与应用更新、CompatTelRunner 为遥测、VSSVC 为卷影复制、CrossDeviceService 为跨设备同步。",
+                    "若为 Defender 扫描开发目录，可在 Windows 安全中心将可信构建目录加入排除项。",
+                    "若为 SearchIndexer 持续狂写，请在「索引选项 → 高级」重建索引。",
+                    "若为 TiWorker / MoUsoCoreWorker / svchost 更新，建议等待 Windows 更新或商店应用安装完成。"),
+                "en" => Make("Windows System Service", $"{name} Antivirus, Search Indexing, Sync, VSS, or Update Activity",
+                    "MsMpEng handles Defender scans; SearchIndexer/SearchProtocolHost/SearchFilterHost handle Windows Search; TiWorker/MoUsoCoreWorker/svchost/WindowsPackageManagerServer install updates; CompatTelRunner runs telemetry; VSSVC handles Volume Shadow Copy; CrossDeviceService handles Phone Link.",
+                    "For Defender scanning dev repos, exclude trusted build/cache folders in Windows Security.",
+                    "For SearchIndexer thrashing, rebuild the index in Indexing Options → Advanced.",
+                    "For TiWorker / MoUsoCoreWorker / svchost / Store updates, let Windows Update finish cleanly before rebooting."),
+                "ja" => Make("Windows システムサービス", $"{name} ウイルス対策・検索インデックス・同期・VSS・更新処理",
+                    "MsMpEng は Defender、SearchIndexer/SearchProtocolHost/SearchFilterHost は検索、TiWorker/MoUsoCoreWorker/svchost は更新、CompatTelRunner はテレメトリ、VSSVC はシャドウコピー、CrossDeviceService はスマートフォン連携です。",
+                    "開発フォルダのスキャンが原因なら Windows セキュリティの除外リストへ追加してください。",
+                    "SearchIndexer が暴走している場合は「インデックスのオプション」から再構築してください。",
+                    "TiWorker / MoUsoCoreWorker / svchost の場合は Windows Update 完了を待つことを推奨します。"),
+                "ko" => Make("Windows 시스템 서비스", $"{name} 백신 검사, 검색 색인, 동기화, VSS 또는 업데이트 작업",
+                    "MsMpEng는 Defender, SearchIndexer/SearchProtocolHost/SearchFilterHost는 검색 색인, TiWorker/MoUsoCoreWorker/svchost는 업데이트, CompatTelRunner는 텔레메트리, VSSVC는 섀도 복사본, CrossDeviceService는 휴대폰과 연결 서비스입니다.",
+                    "개발 프로젝트 폴더 검사로 인한 부하는 Windows 보안 제외 항목에 추가하세요.",
+                    "SearchIndexer가 계속 쓰기를 유발하면 '색인 옵션 → 고급'에서 다시 색인하세요.",
+                    "TiWorker / MoUsoCoreWorker / svchost 업데이트는 완료될 때까지 기다리는 것이 안전합니다."),
+                "de" => Make("Windows-Systemdienst", $"{name} Virenschutz, Suchindex, Sync, VSS oder Windows Update",
+                    "MsMpEng ist Defender, SearchIndexer/SearchProtocolHost/SearchFilterHost der Suchdienst, TiWorker/MoUsoCoreWorker/svchost Windows Update, CompatTelRunner Telemetrie, VSSVC Schattenkopien und CrossDeviceService Smartphone-Link.",
+                    "Bei Defender-Last auf Dev-Ordnern vertrauenswürdige Build-Ordner ausschließen.",
+                    "Bei SearchIndexer den Index unter Indizierungsoptionen neu erstellen.",
+                    "TiWorker / MoUsoCoreWorker / svchost nach Möglichkeit Windows-Updates sauber abschließen lassen."),
+                _ => Make("Windows 系統服務", $"{name} 防毒掃描、搜尋索引、跨裝置同步、VSS 或系統更新維護寫入",
+                    "MsMpEng 為 Windows Defender 掃描、SearchIndexer/SearchProtocolHost/SearchFilterHost 為搜尋索引、TiWorker/MoUsoCoreWorker/svchost/WindowsPackageManagerServer 為系統與商店更新、CompatTelRunner 為相容性遙測、VSSVC 為磁碟區陰影複製、CrossDeviceService 為跨裝置同步。",
+                    "若為 Defender 掃描開發專案目錄，可於 Windows 安全性將可信任建置目錄加入排除清單。",
+                    "若為 SearchIndexer 持續狂寫，可於「索引選項 → 進階」重建索引。",
+                    "若為 TiWorker / MoUsoCoreWorker / svchost 更新，建議等待 Windows 更新完成再重開機。")
+            };
+        }
+
+        // 8. Browsers
+        if (name == "arc" || ContainsAny(name, "chrome", "msedge", "firefox", "brave", "opera", "vivaldi"))
         {
             return lang switch
             {
@@ -350,45 +388,6 @@ public static class DiagnosisEngine
                     "在瀏覽器內按 Shift+Esc 開啟工作管理員，找出異常吃資源的單一分頁或擴充功能並關閉。",
                     "關閉「預先載入網頁」與非必要的「關閉後繼續執行背景應用程式」。",
                     "Firefox 使用者可至 about:config 調高 browser.sessionstore.interval（例如改為 60000 毫秒）。")
-            };
-        }
-
-        // 8. Windows Defender / Search / Telemetry
-
-        if (ContainsAny(name, "msmpeng", "mpdefender", "nissrv", "securityhealth", "searchindexer", "compattelrunner", "tiworker", "trustedinstaller"))
-        {
-            return lang switch
-            {
-                "zh-CN" => Make("Windows 系统服务", $"{name} 防毒扫描、索引或系统更新写入",
-                    "MsMpEng 为 Defender 扫描、SearchIndexer 为搜索索引重建、TiWorker 为系统更新维护、CompatTelRunner 为微软遥测。",
-                    "若为 Defender 扫描开发目录，可在 Windows 安全中心将可信构建目录加入排除项。",
-                    "若为 SearchIndexer 持续狂写，请在「索引选项 → 高级」重建索引。",
-                    "若为 TiWorker，建议等待 Windows 更新完成再重启，避免中断。"),
-                "en" => Make("Windows System Service", $"{name} Antivirus, Search Indexing, or Update Activity",
-                    "MsMpEng handles Defender scans, SearchIndexer maintains Windows Search, TiWorker installs updates, and CompatTelRunner runs telemetry.",
-                    "For Defender scanning dev repos, exclude trusted build/cache folders in Windows Security.",
-                    "For SearchIndexer thrashing, rebuild the index in Indexing Options → Advanced.",
-                    "For TiWorker / TrustedInstaller, let Windows Update finish cleanly before rebooting."),
-                "ja" => Make("Windows システムサービス", $"{name} ウイルス対策・検索インデックス・更新処理",
-                    "MsMpEng は Defender、SearchIndexer は検索インデックス、TiWorker は Windows Update、CompatTelRunner はテレメトリです。",
-                    "開発フォルダのスキャンが原因なら Windows セキュリティの除外リストへ追加してください。",
-                    "SearchIndexer が暴走している場合は「インデックスのオプション」から再構築してください。",
-                    "TiWorker の場合は Windows Update の完了を待つことを推奨します。"),
-                "ko" => Make("Windows 시스템 서비스", $"{name} 백신 검사, 검색 색인 또는 업데이트 작업",
-                    "MsMpEng는 Defender, SearchIndexer는 검색 색인, TiWorker는 Windows Update, CompatTelRunner는 텔레메트리입니다.",
-                    "개발 프로젝트 폴더 검사로 인한 부하는 Windows 보안 제외 항목에 추가하세요.",
-                    "SearchIndexer가 계속 쓰기를 유발하면 '색인 옵션 → 고급'에서 다시 색인하세요.",
-                    "TiWorker는 업데이트가 끝날 때까지 기다리는 것이 안전합니다."),
-                "de" => Make("Windows-Systemdienst", $"{name} Virenschutz, Suchindex oder Windows Update",
-                    "MsMpEng ist Defender, SearchIndexer der Suchdienst, TiWorker Windows Update und CompatTelRunner Telemetrie.",
-                    "Bei Defender-Last auf Dev-Ordnern vertrauenswürdige Build-Ordner ausschließen.",
-                    "Bei SearchIndexer den Index unter Indizierungsoptionen neu erstellen.",
-                    "TiWorker nach Möglichkeit Windows-Updates sauber abschließen lassen."),
-                _ => Make("Windows 系統服務", $"{name} 防毒掃描、搜尋索引或系統更新維護寫入",
-                    "MsMpEng 為 Windows Defender 掃描、SearchIndexer 為搜尋索引重建、TiWorker 為系統更新維護、CompatTelRunner 為相容性遙測。",
-                    "若為 Defender 掃描開發專案目錄，可於 Windows 安全性將可信任建置目錄加入排除清單。",
-                    "若為 SearchIndexer 持續狂寫，可於「索引選項 → 進階」重建索引。",
-                    "若為 TiWorker / TrustedInstaller，建議等待 Windows 更新完成再重開機。")
             };
         }
 
@@ -438,7 +437,12 @@ public static class DiagnosisEngine
     {
         if (filePaths.Count == 0) return;
 
-        bool hasLog = filePaths.Any(p => p.EndsWith(".log") || p.EndsWith(".etl") || p.Contains(@"\logs\") || p.Contains(@"\log\"));
+        bool hasLog = filePaths.Any(p =>
+            !ContainsAny(p, "leveldb", "indexeddb", ".ldb") &&
+            (p.EndsWith(".log", StringComparison.Ordinal) ||
+             p.EndsWith(".etl", StringComparison.Ordinal) ||
+             p.Contains(@"\logs\", StringComparison.Ordinal) ||
+             p.Contains(@"\log\", StringComparison.Ordinal)));
         bool hasDbWal = filePaths.Any(p => p.EndsWith(".sqlite") || p.EndsWith(".sqlite-wal") || p.EndsWith(".db") || p.EndsWith(".db-wal") || p.EndsWith(".ldb") || p.Contains("leveldb") || p.Contains("indexeddb"));
         bool hasPagefile = filePaths.Any(p => p.Contains("pagefile.sys") || p.Contains("swapfile.sys"));
         bool hasCrashDump = filePaths.Any(p => p.EndsWith(".dmp") || p.Contains("crashdumps"));

@@ -133,7 +133,7 @@ public class AnomalyDetector
             // Soft elevated indicator without firing an alert
             if (speedMBps >= config.BurstSpeedMBps * 0.5 || last1MinMB >= config.BurstPerMinuteMB * 0.5)
             {
-                var softTop = tracker.GetTopFiles(6);
+                var softTop = BuildAssessmentFiles(tracker);
                 var softIntent = WriteIntentClassifier.AssessProcess(
                     tracker.ProcessName, tracker.ExecutablePath, softTop,
                     speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes);
@@ -158,9 +158,10 @@ public class AnomalyDetector
         }
 
         // SMART INTENT EVALUATION: inspect WHERE and WHY it is writing before alerting!
-        var topFiles = tracker.GetTopFiles(8);
+        var assessmentTopFiles = BuildAssessmentFiles(tracker);
+        var topFiles = assessmentTopFiles.Take(8).ToList();
         var assessment = WriteIntentClassifier.AssessProcess(
-            tracker.ProcessName, tracker.ExecutablePath, topFiles,
+            tracker.ProcessName, tracker.ExecutablePath, assessmentTopFiles,
             speedMBps, last1MinMB, last1HourMB, todayGB, tracker.ConsecutiveTrickleMinutes,
             triggeredType == AnomalyType.BurstSpeed);
 
@@ -246,5 +247,22 @@ public class AnomalyDetector
             TopFiles = topFiles,
             Diagnosis = diagnosis
         };
+    }
+
+    private static List<FileWriteStat> BuildAssessmentFiles(ProcessWriteTracker tracker)
+    {
+        var byRecent = tracker.GetTopFiles(10, preferRecent: true);
+        var byTotal = tracker.GetTopFiles(10, preferRecent: false);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<FileWriteStat>(byRecent.Count + byTotal.Count);
+        foreach (var f in byRecent)
+        {
+            if (seen.Add(f.FilePath)) merged.Add(f);
+        }
+        foreach (var f in byTotal)
+        {
+            if (seen.Add(f.FilePath)) merged.Add(f);
+        }
+        return merged;
     }
 }

@@ -262,6 +262,33 @@ public static class SelfTestRunner
             results.Add(("DiskTopology", false, ex.ToString()));
         }
 
+        try
+        {
+            TestFalsePositiveRegressions(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("FalsePositiveRegressions", false, ex.ToString()));
+        }
+
+        try
+        {
+            TestGatekeeperInvariants(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("GatekeeperInvariants", false, ex.ToString()));
+        }
+
+        try
+        {
+            TestDiagnosisCoverage(results);
+        }
+        catch (Exception ex)
+        {
+            results.Add(("DIAG-01", false, ex.ToString()));
+        }
+
         string logPath = Path.Combine(Path.GetTempPath(), "ssdguard_selftest_result.txt");
         using var sw = new StreamWriter(logPath, false, System.Text.Encoding.UTF8);
         bool allPassed = true;
@@ -496,5 +523,463 @@ public static class SelfTestRunner
         }
         results.Add(("DiskTopology.SsdFilter", correct,
             string.Join(", ", disks.Select(d => $"Disk {d.DiskNumber} ({string.Join("/", d.DriveLetters)})={d.MediaKind}"))));
+    }
+
+    private static void TestFalsePositiveRegressions(List<(string Name, bool Passed, string Detail)> results)
+    {
+        const long KB = 1024;
+        const long MB = 1024 * 1024;
+        const long GB = 1024L * 1024 * 1024;
+        var cfg = new AppConfig
+        {
+            BurstSpeedMBps = 15,
+            BurstDurationSeconds = 10,
+            BurstPerMinuteMB = 150,
+            StealthHourlyMB = 500,
+            StealthDailyGB = 2.0,
+            SustainedTrickleMBPerMin = 3,
+            SustainedTrickleMinutes = 15,
+            EnableSmartFilter = true,
+            RecordRoutineWarningsOnly = true
+        };
+        var now = DateTime.Now;
+
+        ProcessWriteTracker MakeTracker(string name, int pid, string exe, double spdMB, double minMB, double hourMB, double dayGB, int trickleMins = 0) =>
+            new(name, pid)
+            {
+                ExecutablePath = exe,
+                WriteBytesPerSec = spdMB * MB,
+                Last1MinBytes = (long)(minMB * MB),
+                Last1HourBytes = (long)(hourMB * MB),
+                TodayTotalBytes = (long)(dayGB * GB),
+                ConsecutiveTrickleMinutes = trickleMins
+            };
+
+        void AddFile(ProcessWriteTracker t, string path, long bytes, DateTime? writeTime = null) =>
+            t.RecordFileWrite(path, bytes, Math.Max(1, bytes / (64 * KB)), writeTime ?? now);
+
+        AnomalyAlert? Eval(ProcessWriteTracker t, int intervalSec = 2) =>
+            new AnomalyDetector().Evaluate(t, cfg, intervalSec);
+
+        void Record(string id, bool passed, string detail) =>
+            results.Add((id, passed, detail));
+
+        // FP-01: System routine 24 GB/day + VSS SVI + Unity cache
+        {
+            var t = MakeTracker("System", 4, "", 40, 384, 2000, 24);
+            AddFile(t, @"C:\System Volume Information\{e0e0e0e0-1111-2222-3333-444444444444}{3808876b-c176-4e48-b7ae-04046e6cc752}", 304 * MB);
+            AddFile(t, @"C:\Users\u\AppData\LocalLow\Unity\Temp\abc\__data", 241 * MB);
+            var a = Eval(t, 10);
+            Record("FP-01", a == null && t.CurrentStatusText == LocalizationService.T("IntentBadgeSystem"),
+                $"alert={a?.AnomalyType.ToString() ?? "null"}, badge={t.CurrentStatusText}");
+        }
+
+        // FP-02: System tiny log / LevelDB log hijacking
+        {
+            var t = MakeTracker("System", 4, "", 10, 167, 800, 22);
+            AddFile(t, @"C:\Windows\System32\winevt\Logs\System.evtx", 100 * KB);
+            AddFile(t, @"C:\ProgramData\USOShared\Logs\UpdateUx.etl", 100 * KB);
+            AddFile(t, @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\IndexedDB\https_example.com_0.indexeddb.leveldb\004513.log", 1331 * KB);
+            var a = Eval(t);
+            Record("FP-02", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-03: System WindowsApps flush with consecutiveTrickleMinutes >= 30
+        {
+            var t = MakeTracker("System", 4, "", 5, 151, 800, 20, trickleMins: 60);
+            AddFile(t, @"C:\Program Files\WindowsApps\Microsoft.WindowsStore_1.0\app.dll", 151 * MB);
+            var a = Eval(t);
+            Record("FP-03", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-04: CrossDeviceService empty ETW paths & SVI-only paths
+        {
+            string exe = @"C:\Program Files\WindowsApps\MicrosoftWindows.CrossDevice_1.24092.30.0_x64__cw5n1h2txyewy\CrossDeviceService.exe";
+            var ta = MakeTracker("CrossDeviceService", 401, exe, 5, 151, 300, 0.5);
+            var aa = Eval(ta);
+            var tb = MakeTracker("CrossDeviceService", 402, exe, 5, 151, 300, 0.5);
+            AddFile(tb, @"C:\System Volume Information\{e0e0e0e0-1111-2222-3333-444444444444}{3808876b-c176-4e48-b7ae-04046e6cc752}", 18 * MB);
+            var ab = Eval(tb);
+            Record("FP-04", aa == null && ab == null,
+                $"emptyAlert={aa?.TriggerReason ?? "null"}, sviOnlyAlert={ab?.TriggerReason ?? "null"}");
+        }
+
+        // FP-05: MsMpEng empty ETW paths (unmapped scan I/O)
+        {
+            var t = MakeTracker("MsMpEng", 501, @"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.24090.11-0\MsMpEng.exe", 5, 200, 400, 0.8);
+            var a = Eval(t);
+            Record("FP-05", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-06: CompatTelRunner AppCompat DB maintenance
+        {
+            var t = MakeTracker("CompatTelRunner", 601, @"C:\Windows\System32\CompatTelRunner.exe", 10, 170, 1037, 1.0);
+            AddFile(t, @"C:\Windows\appcompat\Programs\Mare.db-journal", 55 * MB);
+            AddFile(t, @"C:\Windows\appcompat\Programs\InventoryApplication.db", 42 * MB);
+            var a = Eval(t);
+            Record("FP-06", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-07a/b/c: svchost Store update + WPR_*MiniLogger + ReportingEvents.log + WER\ReportQueue\*.etl
+        {
+            string exe = @"C:\Windows\System32\svchost.exe";
+            var ta = MakeTracker("svchost", 701, exe, 5, 156, 340, 0.36, trickleMins: 45);
+            AddFile(ta, @"C:\Program Files\WindowsApps\Microsoft.Clipchamp_1.0_x64\clipchamp.dll", 126 * MB);
+            AddFile(ta, @"C:\ProgramData\Microsoft\Windows\WER\Temp\WPR_initiated_DiagTrackMiniLogger_WPR System Collector_1.etl", 59 * MB);
+            var aa = Eval(ta);
+            Record("FP-07a", aa == null, $"alert={aa?.TriggerReason ?? "null"}");
+
+            var tb = MakeTracker("svchost", 702, exe, 5, 10, 500, 2.1, trickleMins: 45);
+            AddFile(tb, @"C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64\webview.asar", 426 * MB, now.AddMinutes(-30));
+            AddFile(tb, @"C:\Windows\SoftwareDistribution\ReportingEvents.log", 4 * KB, now);
+            var ab = Eval(tb);
+            Record("FP-07b", ab == null, $"alert={ab?.TriggerReason ?? "null"}");
+
+            var tc = MakeTracker("svchost", 703, exe, 5, 10, 500, 2.1, trickleMins: 45);
+            AddFile(tc, @"C:\Program Files\WindowsApps\OpenAI.Codex_1.0_x64\webview.asar", 426 * MB, now.AddMinutes(-30));
+            AddFile(tc, @"C:\Windows\SoftwareDistribution\ReportingEvents.log", 6 * MB, now);
+            AddFile(tc, @"C:\ProgramData\Microsoft\Windows\WER\ReportQueue\NonCritical_x64_1234\WER.1234.tmp.etl", 6 * MB, now);
+            var ac = Eval(tc);
+            Record("FP-07c", ac == null, $"alert={ac?.TriggerReason ?? "null"}");
+        }
+
+        // FP-08: VSSVC shadow copy burst
+        {
+            var t = MakeTracker("VSSVC", 801, @"C:\Windows\System32\VSSVC.exe", 78, 153, 153, 0.15);
+            var a = Eval(t, 10);
+            Record("FP-08", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-09: EAAntiCheat.GameService driver update staging
+        {
+            var t = MakeTracker("EAAntiCheat.GameService", 901, @"C:\Program Files\EA\AC\EAAntiCheat.GameService.exe", 100, 438, 438, 0.43);
+            AddFile(t, @"C:\Windows\SystemTemp\Tmp1.tmp", 219 * MB);
+            AddFile(t, @"C:\Windows\System32\drivers\eaanticheat.sys", 70 * MB);
+            var a = Eval(t, 10);
+            Record("FP-09", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-10: yt-dlp PyInstaller _MEI unpack
+        {
+            var t = MakeTracker("yt-dlp", 1001, @"C:\Tools\yt-dlp.exe", 84, 208, 208, 0.2);
+            AddFile(t, @"C:\Users\u\AppData\Local\Temp\_MEI63362\vrc_python_extensions.pyd", 108 * MB);
+            var a = Eval(t, 10);
+            Record("FP-10", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-11: r5apex_dx12 VSS SVI CoW + 1.05 GB DXCache
+        {
+            var t = MakeTracker("r5apex_dx12", 1101, @"C:\Program Files (x86)\Steam\steamapps\common\Apex Legends\r5apex_dx12.exe", 99, 989, 1046, 1.05, trickleMins: 2);
+            AddFile(t, @"C:\System Volume Information\{e0e0e0e0-1111-2222-3333-444444444444}{3808876b-c176-4e48-b7ae-04046e6cc752}", 841 * MB);
+            AddFile(t, @"C:\Users\u\AppData\Local\NVIDIA\DXCache\96eda91c.nvph", 159 * MB);
+            var a = Eval(t, 10);
+            Record("FP-11", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // FP-12: MoUsoCoreWorker Windows Update store
+        {
+            var t = MakeTracker("MoUsoCoreWorker", 1201, @"C:\Windows\UUS\amd64\MoUsoCoreWorker.exe", 10, 180, 180, 0.18);
+            AddFile(t, @"C:\ProgramData\USOPrivate\UpdateStore\store.db-journal", 120 * MB);
+            var a = Eval(t);
+            Record("FP-12", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // WEIGHT-03: old 500 MB download + 17x 4 KB fresh .log files (68 KB total) => suppressed
+        {
+            var t = MakeTracker("mixedapp", 1301, @"C:\Tools\mixedapp.exe", 5, 180, 700, 0.7);
+            AddFile(t, @"C:\Users\u\Downloads\movie.mp4", 500 * MB, now.AddMinutes(-30));
+            for (int i = 0; i < 17; i++)
+                AddFile(t, $@"C:\ProgramData\mixedapp\logs\part_{i:D2}.log", 4 * KB, now);
+            var a = Eval(t);
+            Record("WEIGHT-03", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // EA-SVI-ONLY: EAAntiCheat.GameService with ONLY 200 MB SVI CoW => suppressed
+        {
+            var t = MakeTracker("EAAntiCheat.GameService", 1302, @"C:\Program Files\EA\AC\EAAntiCheat.GameService.exe", 50, 200, 200, 0.2);
+            AddFile(t, @"C:\System Volume Information\{e0e0e0e0-1111-2222-3333-444444444444}{3808876b-c176-4e48-b7ae-04046e6cc752}", 200 * MB);
+            var a = Eval(t, 10);
+            Record("EA-SVI-ONLY", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // PREFIX-01: CompatTelRunner with \\?\ device prefix on exe & file => suppressed
+        {
+            var t = MakeTracker("CompatTelRunner", 1303, @"\\?\C:\Windows\System32\CompatTelRunner.exe", 10, 170, 500, 0.5);
+            AddFile(t, @"\\?\C:\Windows\appcompat\Programs\Mare.db-journal", 100 * MB);
+            var a = Eval(t);
+            Record("PREFIX-01", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+
+        // CASE-SYSWOW: C:\WINDOWS\SysWOW64\SVCHOST.EXE writing WindowsApps => suppressed
+        {
+            var t = MakeTracker("svchost", 1304, @"C:\WINDOWS\SysWOW64\SVCHOST.EXE", 5, 160, 160, 0.16);
+            AddFile(t, @"C:\Program Files\WindowsApps\App\app.dll", 120 * MB);
+            var a = Eval(t);
+            Record("CASE-SYSWOW", a == null, $"alert={a?.TriggerReason ?? "null"}");
+        }
+    }
+
+    private static void TestGatekeeperInvariants(List<(string Name, bool Passed, string Detail)> results)
+    {
+        const long KB = 1024;
+        const long MB = 1024 * 1024;
+        const long GB = 1024L * 1024 * 1024;
+        var now = DateTime.Now;
+        string discordRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Discord\app-1.0.1234");
+        string discordExe = Path.Combine(discordRoot, "Discord.exe");
+        string clipsExe = Path.Combine(discordRoot, @"modules\discord_clips-1\discord_clips\discord_clips.exe");
+
+        AppConfig DefaultCfg(bool smartFilter = true) => new()
+        {
+            BurstSpeedMBps = 15,
+            BurstDurationSeconds = 10,
+            BurstPerMinuteMB = 150,
+            StealthHourlyMB = 500,
+            StealthDailyGB = 2.0,
+            SustainedTrickleMBPerMin = 3,
+            SustainedTrickleMinutes = 15,
+            EnableSmartFilter = smartFilter,
+            RecordRoutineWarningsOnly = true
+        };
+
+        ProcessWriteTracker MakeTracker(string name, int pid, string exe, double spdMB, double minMB, double hourMB, double dayGB, int trickleMins = 0) =>
+            new(name, pid)
+            {
+                ExecutablePath = exe,
+                WriteBytesPerSec = spdMB * MB,
+                Last1MinBytes = (long)(minMB * MB),
+                Last1HourBytes = (long)(hourMB * MB),
+                TodayTotalBytes = (long)(dayGB * GB),
+                ConsecutiveTrickleMinutes = trickleMins
+            };
+
+        void AddFile(ProcessWriteTracker t, string path, long bytes, DateTime? writeTime = null) =>
+            t.RecordFileWrite(path, bytes, Math.Max(1, bytes / (64 * KB)), writeTime ?? now);
+
+        AnomalyAlert? Eval(ProcessWriteTracker t, bool smartFilter = true, int intervalSec = 2) =>
+            new AnomalyDetector().Evaluate(t, DefaultCfg(smartFilter), intervalSec);
+
+        void Record(string id, bool passed, string detail) =>
+            results.Add((id, passed, detail));
+
+        // GK-01: Runaway Logs (app + rotated + recent beating old download + LevelDB classification check)
+        {
+            var t1 = MakeTracker("foo", 2001, @"C:\Tools\foo.exe", 5, 180, 180, 0.18);
+            AddFile(t1, @"C:\ProgramData\foo\app.log", 180 * MB);
+            var a1 = Eval(t1);
+
+            var t2 = MakeTracker("discord_clips", 2002, clipsExe, 5, 180, 180, 0.18);
+            AddFile(t2, @"D:\clips\logs\debug.log", 55 * MB);
+            AddFile(t2, @"D:\clips\logs\debug.log.1", 55 * MB);
+            var a2 = Eval(t2);
+
+            var t3 = MakeTracker("mixedapp", 2003, @"C:\Tools\mixedapp.exe", 5, 180, 180, 1.2);
+            AddFile(t3, @"C:\Users\u\Downloads\movie.mp4", 1024 * MB, now.AddMinutes(-30));
+            AddFile(t3, @"C:\ProgramData\mixedapp\logs\error.log", 200 * MB, now);
+            var a3 = Eval(t3);
+
+            var levelDbKind = WriteIntentClassifier.ClassifyFile("chrome",
+                @"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\IndexedDB\https_example.com_0.indexeddb.leveldb\004513.log").Kind;
+
+            bool ok = a1?.Severity == AlertSeverity.Warning &&
+                      a2?.Severity == AlertSeverity.Warning &&
+                      a3?.Severity == AlertSeverity.Warning &&
+                      levelDbKind == WriteIntentKind.DatabaseOrState;
+            Record("GK-01", ok, $"app={a1?.Severity}, rotated={a2?.Severity}, recent={a3?.Severity}, levelDb={levelDbKind}");
+        }
+
+        // GK-02: Crash Dumps (Discord, svchost, System)
+        {
+            var t1 = MakeTracker("Discord", 2101, discordExe, 5, 180, 180, 0.5);
+            AddFile(t1, @"C:\CrashDumps\Discord.dmp", 500 * MB);
+            var a1 = Eval(t1);
+
+            var t2 = MakeTracker("svchost", 2102, @"C:\Windows\System32\svchost.exe", 5, 180, 180, 0.5);
+            AddFile(t2, @"C:\Windows\Minidump\svchost.dmp", 500 * MB);
+            var a2 = Eval(t2);
+
+            var t3 = MakeTracker("System", 4, "", 5, 180, 180, 0.5);
+            AddFile(t3, @"C:\Windows\MEMORY.DMP", 500 * MB);
+            var a3 = Eval(t3);
+
+            bool ok = a1?.Severity == AlertSeverity.Critical &&
+                      a2?.Severity == AlertSeverity.Critical &&
+                      a3?.Severity == AlertSeverity.Critical;
+            Record("GK-02", ok, $"Discord={a1?.Severity}, svchost={a2?.Severity}, System={a3?.Severity}");
+        }
+
+        // GK-03: Replay Buffers (ShadowPlay / AMDDVR)
+        {
+            var t = MakeTracker("nvcontainer", 2201, @"C:\Program Files\NVIDIA Corporation\NvContainer\nvcontainer.exe", 40, 300, 300, 0.3);
+            AddFile(t, @"C:\ProgramData\NVIDIA\Temp\dvr_clip.mp4", 300 * MB);
+            var a = Eval(t, intervalSec: 10);
+            Record("GK-03", a?.Severity == AlertSeverity.Critical, $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // GK-04: Heavy Pagefile Swap (System PID 4)
+        {
+            var t = MakeTracker("System", 4, "", 5, 200, 800, 24);
+            AddFile(t, @"C:\pagefile.sys", 800 * MB);
+            var assess = WriteIntentClassifier.AssessProcess(t.ProcessName, t.ExecutablePath, t.GetTopFiles(16), 5, 200, 800, 24, 0);
+            var a = Eval(t);
+            Record("GK-04", a != null && assess.DominantIntent == WriteIntentKind.MemorySwap,
+                $"alert={a?.Severity.ToString() ?? "null"}, intent={assess.DominantIntent}");
+        }
+
+        // GK-05: Rogue VPN / Plugin (nordsec + SVI immunity, node MCP, Discord LevelDB trickle)
+        {
+            var t1 = MakeTracker("nordsec-threatprotection-service", 2401, @"C:\Program Files\NordVPN\nordsec-threatprotection-service.exe", 5, 180, 180, 0.18);
+            AddFile(t1, @"C:\ProgramData\NordVPN\NordGuardian\ng-data\web_protection\data.db.bak", 180 * MB);
+            var a1 = Eval(t1);
+
+            var t1Svi = MakeTracker("nordsec-threatprotection-service", 2402, @"C:\Program Files\NordVPN\nordsec-threatprotection-service.exe", 5, 180, 180, 0.38);
+            AddFile(t1Svi, @"C:\ProgramData\NordVPN\NordGuardian\ng-data\web_protection\data.db.bak", 180 * MB);
+            AddFile(t1Svi, @"C:\System Volume Information\{e0e0e0e0-1111-2222-3333-444444444444}{3808876b-c176-4e48-b7ae-04046e6cc752}", 200 * MB);
+            var a1Svi = Eval(t1Svi);
+
+            var t2 = MakeTracker("node", 2403, @"C:\Program Files\nodejs\node.exe", 5, 180, 180, 0.18);
+            AddFile(t2, @"C:\Users\u\.gemini\logs\mcp.log", 180 * MB);
+            var a2 = Eval(t2);
+
+            var t3 = MakeTracker("Discord", 2404, discordExe, 3, 9, 120, 0.12, trickleMins: 15);
+            AddFile(t3, @"C:\Users\u\AppData\Roaming\discord\Local Storage\leveldb\000123.ldb", 20 * MB);
+            var a3 = Eval(t3);
+
+            bool ok = a1?.Severity == AlertSeverity.Warning &&
+                      a1Svi?.Severity == AlertSeverity.Warning &&
+                      a2?.Severity == AlertSeverity.Warning &&
+                      a3?.Severity == AlertSeverity.Warning;
+            Record("GK-05", ok, $"nord={a1?.Severity}, nordSvi={a1Svi?.Severity}, node={a2?.Severity}, discordLdb={a3?.Severity}");
+        }
+
+        // GK-06a..f: Bounded exceedance, opt-out, OS >=100MB flood, System 50GB backstop, spoofing resistance
+        {
+            var ta = MakeTracker("CrossDeviceService", 2501, @"C:\Program Files\WindowsApps\MicrosoftWindows.CrossDevice_1.0\CrossDeviceService.exe", 10, 600, 600, 0.6);
+            var aa = Eval(ta);
+            Record("GK-06a", aa != null, $"CrossDevice600MB={aa?.Severity.ToString() ?? "null"}");
+
+            var tb = MakeTracker("r5apex_dx12", 2502, @"C:\Program Files (x86)\Steam\steamapps\common\Apex Legends\r5apex_dx12.exe", 10, 200, 3000, 3.0);
+            AddFile(tb, @"C:\Users\u\AppData\Local\NVIDIA\DXCache\96eda91c.nvph", 300 * MB);
+            var ab = Eval(tb);
+            Record("GK-06b", ab != null, $"Shader3000MB={ab?.Severity.ToString() ?? "null"}");
+
+            var tc = MakeTracker("MsMpEng", 2503, @"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe", 5, 200, 200, 0.2);
+            var ac = Eval(tc, smartFilter: false);
+            Record("GK-06c", ac != null, $"SmartFilterOff={ac?.Severity.ToString() ?? "null"}");
+
+            var td = MakeTracker("svchost", 2504, @"C:\Windows\System32\svchost.exe", 5, 180, 180, 0.18);
+            AddFile(td, @"C:\Windows\SoftwareDistribution\ReportingEvents.log", 120 * MB);
+            var ad = Eval(td);
+            Record("GK-06d", ad != null, $"svchost120MBLog={ad?.Severity.ToString() ?? "null"}");
+
+            var te = MakeTracker("System", 4, "", 70, 300, 7000, 55);
+            AddFile(te, @"C:\$LogFile", 1000 * MB);
+            var ae = Eval(te, intervalSec: 10);
+            Record("GK-06e", ae != null, $"System55GB={ae?.Severity.ToString() ?? "null"}");
+
+            var tf1 = MakeTracker("foo", 2505, @"C:\Tools\foo.exe", 5, 180, 180, 0.18);
+            AddFile(tf1, @"C:\Temp\System Volume Information\x", 180 * MB);
+            var af1 = Eval(tf1);
+
+            var tf2 = MakeTracker("redismanager", 2506, @"C:\Tools\redismanager.exe", 5, 180, 180, 0.18);
+            AddFile(tf2, @"C:\Temp\data.bin", 180 * MB);
+            var af2 = Eval(tf2);
+            Record("GK-06f", af1 != null && af2 != null,
+                $"spoofSvi={af1?.Severity.ToString() ?? "null"}, redismanager={af2?.Severity.ToString() ?? "null"}");
+        }
+
+        // CROWD-OUT-LOG: Discord 500 MB old error.log + 17x 4 KB fresh .tmp files => Warning
+        {
+            var t = MakeTracker("Discord", 2601, discordExe, 5, 5, 600, 0.6);
+            AddFile(t, @"C:\Users\u\AppData\Roaming\discord\logs\error.log", 500 * MB, now.AddMinutes(-30));
+            for (int i = 0; i < 17; i++)
+                AddFile(t, $@"C:\Users\u\AppData\Roaming\discord\Cache\f_{i:D5}.tmp", 4 * KB, now);
+            var a = Eval(t);
+            Record("CROWD-OUT-LOG", a?.Severity == AlertSeverity.Warning, $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // WEIGHT-01: mixedapp (1m=4MB, 1h=600MB, trickle=15m) old 500MB movie + 4MB fresh error.log => Warning
+        {
+            var t = MakeTracker("mixedapp", 2602, @"C:\Tools\mixedapp.exe", 3, 4, 600, 0.6, trickleMins: 15);
+            AddFile(t, @"C:\Users\u\Downloads\movie.mp4", 500 * MB, now.AddMinutes(-30));
+            AddFile(t, @"C:\ProgramData\mixedapp\logs\error.log", 4 * MB, now);
+            var a = Eval(t);
+            Record("WEIGHT-01", a?.Severity == AlertSeverity.Warning, $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // WEIGHT-02: mixedapp (1m=180MB, 1h=700MB) old 500MB movie + 15MB fresh error.log => Warning
+        {
+            var t = MakeTracker("mixedapp", 2603, @"C:\Tools\mixedapp.exe", 5, 180, 700, 0.7);
+            AddFile(t, @"C:\Users\u\Downloads\movie.mp4", 500 * MB, now.AddMinutes(-30));
+            AddFile(t, @"C:\ProgramData\mixedapp\logs\error.log", 15 * MB, now);
+            var a = Eval(t);
+            Record("WEIGHT-02", a?.Severity == AlertSeverity.Warning, $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // YTDLP-DB-MEI: yt-dlp with 1KB _MEI + 180MB state.db => Warning
+        {
+            var t = MakeTracker("yt-dlp", 2604, @"C:\Tools\yt-dlp.exe", 5, 180, 180, 0.18);
+            AddFile(t, @"C:\Users\u\AppData\Local\Temp\_MEI123\a.pyd", 1 * KB);
+            AddFile(t, @"C:\Users\u\AppData\Local\evil\state.db", 180 * MB);
+            var a = Eval(t);
+            Record("YTDLP-DB-MEI", a?.Severity == AlertSeverity.Warning, $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // SPOOF-MFT: evilapp writing C:\$Mft_fake\payload.bin must NOT classify as SystemMetadataFlush and must alert
+        {
+            string spoofPath = @"C:\$Mft_fake\payload.bin";
+            var kind = WriteIntentClassifier.ClassifyFile("evilapp", spoofPath).Kind;
+            var t = MakeTracker("evilapp", 2605, @"C:\Tools\evilapp.exe", 5, 180, 180, 0.18);
+            AddFile(t, spoofPath, 180 * MB);
+            var a = Eval(t);
+            Record("SPOOF-MFT", kind != WriteIntentKind.SystemMetadataFlush && a != null,
+                $"kind={kind}, alert={a?.Severity.ToString() ?? "null"}");
+        }
+
+        // SYS-USER-LOG: System PID 4 flushing 500 MB C:\Users\u\Documents\runaway.log => Warning+
+        {
+            var t = MakeTracker("System", 4, "", 10, 500, 500, 0.5);
+            AddFile(t, @"C:\Users\u\Documents\runaway.log", 500 * MB);
+            var a = Eval(t);
+            Record("SYS-USER-LOG", a != null && a.Severity >= AlertSeverity.Warning,
+                $"severity={a?.Severity.ToString() ?? "null"}");
+        }
+    }
+
+    private static void TestDiagnosisCoverage(List<(string Name, bool Passed, string Detail)> results)
+    {
+        string[] services =
+        [
+            "CompatTelRunner", "CrossDeviceService", "VSSVC", "MoUsoCoreWorker", "svchost",
+            "SearchIndexer", "SearchProtocolHost", "SearchFilterHost"
+        ];
+        var failures = new List<string>();
+        string prevLang = LocalizationService.CurrentLanguage;
+        try
+        {
+            foreach (var lang in LocalizationService.SupportedLanguages)
+            {
+                LocalizationService.SetLanguage(lang.Code);
+                foreach (var svc in services)
+                {
+                    var diag = DiagnosisEngine.Analyze(svc, "", new List<FileWriteStat>());
+                    if (string.IsNullOrWhiteSpace(diag.Category) ||
+                        !diag.Category.Contains("Windows", StringComparison.OrdinalIgnoreCase) ||
+                        string.IsNullOrWhiteSpace(diag.Title) ||
+                        string.IsNullOrWhiteSpace(diag.RootCauseSummary) ||
+                        diag.Countermeasures.Count == 0)
+                    {
+                        failures.Add($"{lang.Code}/{svc}:{diag.Category}");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            LocalizationService.SetLanguage(prevLang);
+        }
+
+        results.Add(("DIAG-01", failures.Count == 0,
+            failures.Count == 0 ? $"{services.Length} services x {LocalizationService.SupportedLanguages.Count} languages OK" : string.Join(", ", failures)));
     }
 }
