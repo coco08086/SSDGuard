@@ -77,8 +77,9 @@ public static class Win32ProcessApi
         }
     }
 
-    public static bool TryGetProcessIoCounters(int pid, out IO_COUNTERS counters, out string? executablePath)
+    public static bool TryGetProcessIoCounters(int pid, out IO_COUNTERS counters, out string? executablePath, out long created)
     {
+        created = 0;
         counters = default;
         executablePath = null;
 
@@ -92,6 +93,7 @@ public static class Win32ProcessApi
             bool ok = GetProcessIoCounters(handle, out counters);
             if (ok)
             {
+                if (!GetProcessTimes(handle, out created, out _, out _, out _)) created = 0;
                 var sb = new StringBuilder(1024);
                 int size = sb.Capacity;
                 if (QueryFullProcessImageName(handle, 0, sb, ref size))

@@ -23,6 +23,16 @@ public static class SelfTestRunner
     {
         var results = new List<(string Name, bool Passed, string Detail)>();
 
+        void CheckDelta(string name, (long, long) actual, (long, long) expected) =>
+            results.Add(("Standard IO " + name, actual == expected, $"expected {expected}, got {actual}"));
+
+        CheckDelta("initial baseline", StandardIoMonitor.CalculateDelta(0, 90, 500, 5, null), default);
+        CheckDelta("new writer", StandardIoMonitor.CalculateDelta(100, 110, 500, 5, null), (500, 5));
+        CheckDelta("late discovery", StandardIoMonitor.CalculateDelta(100, 90, 500, 5, null), default);
+        CheckDelta("unknown start", StandardIoMonitor.CalculateDelta(100, 0, 500, 5, null), default);
+        CheckDelta("same PID replacement", StandardIoMonitor.CalculateDelta(100, 110, 500, 5, (80, 900, 9)), (500, 5));
+        CheckDelta("next sample", StandardIoMonitor.CalculateDelta(120, 110, 620, 7, (110, 500, 5)), (120, 2));
+
         // 1. StandardIoMonitor real process polling + real disk write delta detection
         try
         {

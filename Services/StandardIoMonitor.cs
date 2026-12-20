@@ -21,14 +21,29 @@ public readonly struct ProcessWriteDelta
 /// </summary>
 public class StandardIoMonitor
 {
-    private readonly Dictionary<int, (string Name, ulong LastWriteBytes, ulong LastWriteOps, DateTime StartHint, string Path)> _prevByPid = new();
-    private bool _primed;
+    private readonly Dictionary<int, (string Name, ulong LastWriteBytes, ulong LastWriteOps, long Created, string Path)> _prevByPid = new();
+    private long _previousPoll;
+
+    internal static (long Bytes, long Ops) CalculateDelta(long previousPoll, long created,
+        ulong bytes, ulong ops, (long Created, ulong Bytes, ulong Ops)? previous)
+    {
+        if (previousPoll == 0) return default;
+        if (previous is { } old && old.Created == created)
+            return (Difference(bytes, old.Bytes), Difference(ops, old.Ops));
+
+        // Only count lifetime totals for writers born since the previous poll.
+        return created > previousPoll ? (Difference(bytes, 0), Difference(ops, 0)) : default;
+
+        static long Difference(ulong current, ulong prior) =>
+            current > prior ? (long)Math.Min(current - prior, (ulong)long.MaxValue) : 0;
+    }
 
     public List<ProcessWriteDelta> PollDeltas()
     {
         var results = new List<ProcessWriteDelta>();
         var currentPids = new HashSet<int>();
 
+        long pollStart = DateTime.UtcNow.ToFileTimeUtc();
         Process[] processes;
         try
         {
@@ -48,7 +63,7 @@ public class StandardIoMonitor
                 currentPids.Add(pid);
 
                 string name = proc.ProcessName;
-                if (!Win32ProcessApi.TryGetProcessIoCounters(pid, out var counters, out var exePath))
+                if (!Win32ProcessApi.TryGetProcessIoCounters(pid, out var counters, out var exePath, out long created))
                 {
                     continue;
                 }
@@ -57,46 +72,24 @@ public class StandardIoMonitor
                 ulong currOps = counters.WriteOperationCount;
                 string resolvedPath = exePath ?? string.Empty;
 
-                if (_prevByPid.TryGetValue(pid, out var prev) &&
-                    string.Equals(prev.Name, name, StringComparison.OrdinalIgnoreCase))
+                bool known = _prevByPid.TryGetValue(pid, out var prev) &&
+                    string.Equals(prev.Name, name, StringComparison.OrdinalIgnoreCase);
+                var delta = CalculateDelta(_previousPoll, created, currBytes, currOps,
+                    known ? (prev.Created, prev.LastWriteBytes, prev.LastWriteOps) : null);
+
+                if (known && prev.Created == created && string.IsNullOrEmpty(resolvedPath))
+                    resolvedPath = prev.Path ?? string.Empty;
+
+                _prevByPid[pid] = (name, currBytes, currOps, created, resolvedPath);
+                results.Add(new ProcessWriteDelta
                 {
-                    long deltaBytes = currBytes >= prev.LastWriteBytes
-                        ? (long)Math.Min(currBytes - prev.LastWriteBytes, (ulong)long.MaxValue)
-                        : 0;
-                    long deltaOps = currOps >= prev.LastWriteOps
-                        ? (long)Math.Min(currOps - prev.LastWriteOps, (ulong)long.MaxValue)
-                        : 0;
-
-                    if (string.IsNullOrEmpty(resolvedPath))
-                        resolvedPath = prev.Path;
-
-                    _prevByPid[pid] = (name, currBytes, currOps, prev.StartHint, resolvedPath);
-
-                    results.Add(new ProcessWriteDelta
-                    {
-                        Pid = pid,
-                        ProcessName = name,
-                        ExecutablePath = resolvedPath,
-                        DeltaBytes = _primed ? deltaBytes : 0,
-                        DeltaOps = _primed ? deltaOps : 0,
-                        IsRunning = true
-                    });
-                }
-                else
-                {
-                    // Newly seen process: if monitor is already primed, its initial accumulated bytes since launch
-                    // could be huge if it started before us; only treat as baseline on first sight.
-                    _prevByPid[pid] = (name, currBytes, currOps, DateTime.UtcNow, resolvedPath);
-                    results.Add(new ProcessWriteDelta
-                    {
-                        Pid = pid,
-                        ProcessName = name,
-                        ExecutablePath = resolvedPath,
-                        DeltaBytes = 0,
-                        DeltaOps = 0,
-                        IsRunning = true
-                    });
-                }
+                    Pid = pid,
+                    ProcessName = name,
+                    ExecutablePath = resolvedPath,
+                    DeltaBytes = delta.Bytes,
+                    DeltaOps = delta.Ops,
+                    IsRunning = true
+                });
             }
             catch
             {
@@ -120,7 +113,7 @@ public class StandardIoMonitor
             _prevByPid.Remove(pid);
         }
 
-        _primed = true;
+        _previousPoll = pollStart;
         return results;
     }
 }

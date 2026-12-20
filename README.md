@@ -16,6 +16,7 @@
 - **Dual-Mode Monitoring Engine / 雙模式監控引擎**
   - **Standard Mode (No Admin Required)**: Per-process real-time write speed, 1-minute, 1-hour, and daily totals via Win32 `GetProcessIoCounters`.
   - **Admin Deep Mode (Kernel ETW)**: Tracks **OS-level disk writes (`DiskIO`)**, **file paths when available (`FileIO`)** (normalized to `C:\...`), and kernel/driver writes (`System PID 4`). Switchable with one click.
+  - 一般模式會補計上次取樣後啟動、首次觀測時仍在執行的程序寫入量。兩次取樣間已結束的程序仍可能漏計。無法取得建立時間時，首次觀測只建立基準。
   - 管理員模式會在程序詳情顯示本次監控推估歸屬的延遲寫入量，已包含在寫入統計內。若 90 秒內有不同程序寫入同一路徑或檔案鍵，無法可靠判定的延遲寫入會保留原始系統歸屬。DiskIO 統計不代表 SSD 內部 NAND 寫入量。
 - **Burst + Stealth Dual Anomaly Detection / 爆發＋慢速偷寫雙重偵測**
   - Detects both **burst spikes** (e.g., `> 15 MB/s` sustained or `> 150 MB/min`) and **"slow-cook" stealth writers** (e.g., `> 500 MB/hr`, `> 2 GB/day`, or continuous background trickle).
